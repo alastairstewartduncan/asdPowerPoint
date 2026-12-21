@@ -1,13 +1,13 @@
 // The ribbon: tabs, groups and controls laid out the way PowerPoint users expect.
 import { S, curSlide } from "../state";
 import { COMMANDS, FONT_SIZES, run, textStyle } from "../commands";
-import { h, icon, popupMenu } from "./dom";
+import { h, icon, onPhone, popupMenu } from "./dom";
 import { colorMenu } from "./colors";
 import { ANIMATIONS, TRANSITIONS, themePreview } from "../dialogs";
 import { THEMES } from "../themes";
 import { focusCanvas } from "../editor/canvas";
 import * as ops from "../ops";
-import type { Anim, Transition } from "../model";
+import { animOf, type Anim, type Transition } from "../model";
 
 type Control = HTMLElement;
 type MenuItem = Parameters<typeof popupMenu>[1][number];
@@ -148,15 +148,19 @@ function comboBox(opts: { id: string; className: string; title: string; items: (
     list.querySelectorAll(".combo-item").forEach((el, i) => el.classList.toggle("active", i === active));
     (list.children[active] as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
   };
+  const place = () => {
+    const r = wrap.getBoundingClientRect();
+    Object.assign(list.style, { left: `${r.left}px`, minWidth: `${Math.max(r.width, opts.className === "font-family" ? 240 : 60)}px` });
+    list.style.top = `${Math.max(8, Math.min(r.bottom + 1, window.innerHeight - list.offsetHeight - 8))}px`;
+  };
   const show = () => {
     if (!open) {
       document.querySelectorAll(".combo-list").forEach((l) => l.remove());
-      const r = wrap.getBoundingClientRect();
-      Object.assign(list.style, { left: `${r.left}px`, top: `${r.bottom + 1}px`, minWidth: `${Math.max(r.width, opts.className === "font-family" ? 240 : 60)}px` });
       document.body.append(list);
       open = true;
     }
     render(input.value);
+    place();
     (list.children[active] as HTMLElement | undefined)?.scrollIntoView({ block: "center" });
   };
   const hide = () => {
@@ -215,7 +219,8 @@ function comboBox(opts: { id: string; className: string; title: string; items: (
       refocus();
     } else if (e.key === "Tab") hide();
   });
-  window.addEventListener("resize", hide);
+  // On a phone the window resizes when the keyboard goes away, which opening this list does.
+  window.addEventListener("resize", () => (onPhone() ? open && place() : hide()));
   return wrap;
 }
 
@@ -311,19 +316,15 @@ function animationGallery(): HTMLElement {
   return wrap;
 }
 
-function animTiming(patch: (a: Anim) => Partial<Anim>, label: string) {
-  const els = ops.selEls().filter((e) => e.anim);
-  if (!els.length) return;
-  ops.update(label, (e) => {
-    if (e.anim) e.anim = { ...e.anim, ...patch(e.anim) };
-  }, els);
+function animTiming(patch: Partial<Anim>, label: string) {
+  ops.updateAnim(label, ops.selEls(), null, patch);
 }
 
 function triggerBox(): HTMLElement {
   const sel = h("select", { class: "rb-input", id: "anim-trigger", title: "Start" },
     h("option", { value: "click" }, "On click"), h("option", { value: "with" }, "With previous"), h("option", { value: "after" }, "After previous")) as HTMLSelectElement;
   sel.addEventListener("change", () => {
-    animTiming(() => ({ trigger: sel.value as Anim["trigger"] }), "Animation Start");
+    animTiming(({ trigger: sel.value as Anim["trigger"] }), "Animation Start");
     refocus();
   });
   return h("label", { class: "rb-field" }, h("span", {}, "Start:"), sel);
@@ -368,7 +369,7 @@ export const TABS: Tab[] = [
             cmdButton("para.autofit", "tiny")))),
       group("Drawing",
         dropButton("Shapes", "Shapes", (a) => run("ins.shapes", a)),
-        dropButton("Arrange", "Layers", (a) => popupMenu(a, menuItems(["arr.front", "arr.back", "arr.forward", "arr.backward", "sep", "arr.alignLeft", "arr.alignCenter", "arr.alignRight", "arr.alignTop", "arr.alignMiddle", "arr.alignBottom", "sep", "arr.distH", "arr.distV", "sep", "arr.rotR", "arr.rotL", "arr.flipH", "arr.flipV", "sep", "edit.selectionPane"]))),
+        dropButton("Arrange", "Layers", (a) => popupMenu(a, menuItems(["arr.group", "arr.ungroup", "sep", "arr.front", "arr.back", "arr.forward", "arr.backward", "sep", "arr.alignLeft", "arr.alignCenter", "arr.alignRight", "arr.alignTop", "arr.alignMiddle", "arr.alignBottom", "sep", "arr.distH", "arr.distV", "sep", "arr.rotR", "arr.rotL", "arr.flipH", "arr.flipV", "sep", "edit.selectionPane"]))),
         dropButton("Quick Styles", "Palette", (a) => run("shape.styles", a), "big", undefined, "shape.styles"),
         stack(dropButton("Shape Fill", "PaintBucket", (a) => run("shape.fill", a), "small", undefined, "shape.fill"), dropButton("Shape Outline", "PenLine", (a) => run("shape.outline", a), "small", undefined, "shape.outline"), cmdButton("shape.shadow", "small", "Shadow"))),
       group("Editing", stack(cmdButton("edit.find", "small", "Find"), cmdButton("edit.replace", "small", "Replace"), dropButton("Select", "MousePointer2", (a) => popupMenu(a, menuItems(["edit.selectAll", "edit.selectionPane"])), "small"))),
@@ -383,6 +384,7 @@ export const TABS: Tab[] = [
       group("Tables", dropButton("Table", "Table", (a) => run("ins.table", a))),
       group("Images", cmdButton("ins.picture", "big", "Pictures"), cmdButton("ins.icons", "big", "Icons")),
       group("Illustrations", dropButton("Shapes", "Shapes", (a) => run("ins.shapes", a)), cmdButton("ins.chart", "big", "Chart")),
+      group("Media", cmdButton("ins.video", "big", "Video"), cmdButton("ins.audio", "big", "Audio")),
       group("Links", cmdButton("ins.link", "big", "Link")),
       group("Text", cmdButton("ins.textbox", "big", "Text Box"), cmdButton("slide.footer", "big", "Header & Footer"), cmdButton("ins.wordart", "big", "WordArt"),
         stack(cmdButton("ins.date", "small", "Date & Time"), cmdButton("ins.slideNumber", "small", "Slide Number"), dropButton("Symbol", "Omega", (a) => run("ins.symbol", a), "small"))),
@@ -423,12 +425,14 @@ export const TABS: Tab[] = [
     label: "Animations",
     build: () => [
       group("Preview", cmdButton("anim.preview", "big", "Preview")),
-      group("Animation", animationGallery()),
+      group("Entrance", animationGallery()),
+      group("More Effects", dropButton("Emphasis", "Activity", (a) => run("anim.emphasis", a), "big", undefined, "anim.emphasis"), dropButton("Exit", "LogOut", (a) => run("anim.exit", a), "big", undefined, "anim.exit"),
+        dropButton("Effect Options", "SlidersHorizontal", (a) => run("anim.options", a), "big", undefined, "anim.options")),
       group("Advanced", cmdButton("anim.pane", "big", "Animation Pane")),
       group("Timing",
         stack(triggerBox(),
-          numberBox("anim-dur", "Duration:", { min: 0.1, max: 20, step: 0.1, suffix: "s" }, (v) => animTiming(() => ({ dur: Math.round(v * 1000) }), "Animation Duration")),
-          numberBox("anim-delay", "Delay:", { min: 0, max: 60, step: 0.25, suffix: "s" }, (v) => animTiming(() => ({ delay: Math.round(v * 1000) }), "Animation Delay"))),
+          numberBox("anim-dur", "Duration:", { min: 0.1, max: 20, step: 0.1, suffix: "s" }, (v) => animTiming(({ dur: Math.round(v * 1000) }), "Animation Duration")),
+          numberBox("anim-delay", "Delay:", { min: 0, max: 60, step: 0.25, suffix: "s" }, (v) => animTiming(({ delay: Math.round(v * 1000) }), "Animation Delay"))),
         stack(cmdButton("anim.earlier", "small", "Move Earlier"), cmdButton("anim.later", "small", "Move Later"))),
     ],
   },
@@ -445,6 +449,7 @@ export const TABS: Tab[] = [
     id: "review",
     label: "Review",
     build: () => [
+      group("Check", cmdButton("rev.check", "big", "Slide Check")),
       group("Proofing", cmdButton("rev.spelling", "big", "Spelling"), cmdButton("ai.proofread", "big", "Proofread with AI")),
       group("Accessibility", cmdButton("rev.accessibility", "big", "Check Accessibility"), cmdButton("shape.alt", "big", "Alt Text")),
       group("Insights", cmdButton("rev.stats", "big", "Statistics"), cmdButton("ai.summary", "big", "Summarise")),
@@ -486,6 +491,7 @@ export const TABS: Tab[] = [
       group("Text", stack(cmdButton("para.autofit", "small", "Shrink on Overflow"), dropButton("Text Direction & Columns", "Columns2", (a) => run("para.columns", a), "small"))),
       group("Accessibility", cmdButton("shape.alt", "big", "Alt Text")),
       group("Arrange", stack(cmdButton("arr.forward", "small", "Bring Forward"), cmdButton("arr.backward", "small", "Send Backward"), cmdButton("edit.selectionPane", "small", "Selection Pane")),
+        stack(cmdButton("arr.group", "small", "Group"), cmdButton("arr.ungroup", "small", "Ungroup")),
         stack(dropButton("Align", "AlignHorizontalJustifyCenter", (a) => popupMenu(a, menuItems(["arr.alignLeft", "arr.alignCenter", "arr.alignRight", "arr.alignTop", "arr.alignMiddle", "arr.alignBottom", "sep", "arr.distH", "arr.distV"])), "small"),
           dropButton("Rotate", "RotateCw", (a) => popupMenu(a, menuItems(["arr.rotR", "arr.rotL", "arr.flipH", "arr.flipV"])), "small"))),
       group("Size", cmdButton("shape.size", "big", "Size & Position")),
@@ -501,6 +507,18 @@ export const TABS: Tab[] = [
       group("Accessibility", cmdButton("shape.alt", "big", "Alt Text")),
       group("Arrange", stack(cmdButton("arr.forward", "small", "Bring Forward"), cmdButton("arr.backward", "small", "Send Backward"), cmdButton("pic.background", "small", "Set as Background"))),
       group("Size", cmdButton("pic.crop", "big", "Crop"), stack(cmdButton("pic.resetCrop", "small", "Reset Crop"), cmdButton("shape.size", "small", "Size & Position"))),
+    ],
+  },
+  {
+    id: "media",
+    label: "Playback",
+    contextual: selType("media"),
+    build: () => [
+      group("Playback", stack(cmdButton("media.autoplay", "small"), cmdButton("media.loop", "small"), cmdButton("media.muted", "small"))),
+      group("Picture", cmdButton("media.poster", "big", "Poster")),
+      group("Accessibility", cmdButton("shape.alt", "big", "Alt Text")),
+      group("Arrange", stack(cmdButton("arr.forward", "small", "Bring Forward"), cmdButton("arr.backward", "small", "Send Backward"))),
+      group("Size", cmdButton("shape.size", "big", "Size & Position")),
     ],
   },
   {
@@ -603,10 +621,12 @@ export function updateRibbon() {
   const after = document.getElementById("trans-after") as HTMLInputElement | null;
   if (after && document.activeElement !== after) after.value = t?.advanceAfter ? String(t.advanceAfter) : "";
 
-  const a = ops.selEls().find((e) => e.anim)?.anim;
   const sel = ops.selEls();
+  const moving = sel.find((e) => ops.activeSlot(e));
+  const a = moving && animOf(moving, ops.activeSlot(moving)!);
+  const entrance = sel.find((e) => e.anim)?.anim;
   document.querySelectorAll<HTMLElement>(".fx-tile[data-anim]").forEach((b) => {
-    b.classList.toggle("active", sel.length > 0 && (a?.effect ?? "none") === b.dataset.anim);
+    b.classList.toggle("active", sel.length > 0 && (entrance?.effect ?? (a ? "" : "none")) === b.dataset.anim);
     (b as HTMLButtonElement).disabled = !sel.length;
   });
   const trig = document.getElementById("anim-trigger") as HTMLSelectElement | null;

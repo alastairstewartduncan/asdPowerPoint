@@ -1,6 +1,9 @@
 // Tiny DOM helpers: element builder, icons, dialogs and toasts.
 import { createElement, icons } from "lucide";
 
+/** True in the Android app, where people tap instead of clicking and have no Ctrl key. */
+export const onPhone = () => typeof window !== "undefined" && window.api?.platform === "android";
+
 type Child = Node | string | null | undefined | false;
 type Attrs = Record<string, unknown> & { class?: string; style?: string };
 
@@ -146,14 +149,15 @@ export function popupMenu(anchor: HTMLElement, items: ({ label: string; icon?: s
   document.body.append(menu);
   const r = anchor.getBoundingClientRect();
   const mr = menu.getBoundingClientRect();
-  menu.style.left = Math.min(r.left, window.innerWidth - mr.width - 8) + "px";
-  menu.style.top = Math.min(r.bottom + 2, window.innerHeight - mr.height - 8) + "px";
-  const off = (e: MouseEvent) => {
+  menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - mr.width - 8)) + "px";
+  menu.style.top = Math.max(8, Math.min(r.bottom + 2, window.innerHeight - mr.height - 8)) + "px";
+  // Pointer events, because the slide cancels the mouse events that would follow.
+  const off = (e: PointerEvent) => {
     if (!menu.contains(e.target as Node)) {
       menu.remove();
-      document.removeEventListener("mousedown", off, true);
+      document.removeEventListener("pointerdown", off, true);
     }
   };
-  setTimeout(() => document.addEventListener("mousedown", off, true), 0);
+  setTimeout(() => document.addEventListener("pointerdown", off, true), 0);
   return menu;
 }

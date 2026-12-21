@@ -1,0 +1,9 @@
+{
+  "appId": "uk.co.asd.powerpoint",
+  "appName": "A.S.D PowerPoint",
+  "webDir": "dist/mobile",
+  "backgroundColor": "#c43e1c",
+  "android": {
+    "allowMixedContent": false
+  }
+}

@@ -1,7 +1,7 @@
 // Every change to the presentation goes through here, so it can be undone.
 import {
-  clone, hasText, isLine, newId, normaliseRuns, plainBody,
-  type ChartEl, type ChartKind, type El, type HAlign, type ImageEl, type LayoutId, type Para, type Presentation,
+  ANIM_SLOTS, animOf, clone, freshIds, hasText, isAnimated, isLine, newId, normaliseRuns, outerGroup, plainBody, slideAnims, stackUnits, withGroups,
+  type Anim, type AnimPlay, type AnimSlot, type ChartEl, type ChartKind, type El, type HAlign, type ImageEl, type LayoutId, type Para, type Presentation,
   type Run, type ShapeEl, type ShapeKind, type Slide, type TableEl, type TextBody, type TextEl, type Theme, type Transition,
 } from "./model";
 import { applyLayout, layoutBox, newSlide, phStyle } from "./layouts";
@@ -154,7 +154,7 @@ export function duplicateSlides() {
     const copies = idx.map((i) => {
       const c = clone(S.pres.slides[i]);
       c.id = newId("s");
-      c.els.forEach((e) => (e.id = newId()));
+      freshIds(c.els);
       return c;
     });
     const at = idx[idx.length - 1] + 1;
@@ -308,24 +308,24 @@ export function deleteSelected() {
   });
 }
 
-function offsetCopy(e: El, d: number): El {
-  const c = clone(e);
-  c.id = newId();
-  c.x += d;
-  c.y += d;
-  if (c.anim) c.anim = { ...c.anim, order: nextAnimOrder() };
-  return c;
+/** Puts copied objects' animations after the slide's own, in the order they had. */
+export function renumberAnims(copies: El[]) {
+  let next = nextAnimOrder();
+  for (const p of slideAnims({ els: copies } as Slide)) p.a.order = next++;
 }
 
 export function duplicateSelected() {
   const els = selEls();
   if (!els.length) return;
   tx("Duplicate", () => {
-    const copies = els.map((e) => {
-      const c = offsetCopy(e, 20);
+    const copies = freshIds(els.map((e) => {
+      const c = clone(e);
+      c.x += 20;
+      c.y += 20;
       delete c.ph;
       return c;
-    });
+    }));
+    renumberAnims(copies);
     curSlide().els.push(...copies);
     S.sel = copies.map((c) => c.id);
   });
@@ -348,39 +348,112 @@ export function order(where: "front" | "back" | "forward" | "backward") {
   const ids = new Set(S.sel);
   if (!ids.size) return;
   tx("Arrange", () => {
-    const els = curSlide().els;
-    if (where === "front") curSlide().els = [...els.filter((e) => !ids.has(e.id)), ...els.filter((e) => ids.has(e.id))];
-    else if (where === "back") curSlide().els = [...els.filter((e) => ids.has(e.id)), ...els.filter((e) => !ids.has(e.id))];
+    // A group moves as one. With one object picked out of a group, it moves among the others in it.
+    const slide = curSlide();
+    const whole = withGroups(slide, [...ids]).length === ids.size;
+    const g = whole ? undefined : outerGroup(slide.els.find((e) => ids.has(e.id))!);
+    const list = whole ? stackUnits(slide.els) : slide.els.filter((e) => outerGroup(e) === g).map((e) => [e]);
+    const on = (u: El[]) => u.some((e) => ids.has(e.id));
+    let units = list;
+    if (where === "front") units = [...list.filter((u) => !on(u)), ...list.filter(on)];
+    else if (where === "back") units = [...list.filter(on), ...list.filter((u) => !on(u))];
     else if (where === "forward") {
-      for (let i = els.length - 2; i >= 0; i--) if (ids.has(els[i].id) && !ids.has(els[i + 1].id)) [els[i], els[i + 1]] = [els[i + 1], els[i]];
+      for (let i = units.length - 2; i >= 0; i--) if (on(units[i]) && !on(units[i + 1])) [units[i], units[i + 1]] = [units[i + 1], units[i]];
     } else {
-      for (let i = 1; i < els.length; i++) if (ids.has(els[i].id) && !ids.has(els[i - 1].id)) [els[i], els[i - 1]] = [els[i - 1], els[i]];
+      for (let i = 1; i < units.length; i++) if (on(units[i]) && !on(units[i - 1])) [units[i], units[i - 1]] = [units[i - 1], units[i]];
     }
+    const flat = units.flat();
+    slide.els = whole ? flat : slide.els.map((e) => (outerGroup(e) === g ? flat.shift()! : e));
   });
+}
+
+// ---------- groups ----------
+
+/** Whether the selection holds more than one thing that can be joined into a group. */
+export function canGroup() {
+  return stackUnits(selEls()).length > 1;
+}
+
+export function canUngroup() {
+  return selEls().some((e) => e.group);
+}
+
+export function group() {
+  const slide = curSlide();
+  const ids = new Set(withGroups(slide, S.sel));
+  const els = slide.els.filter((e) => ids.has(e.id));
+  if (stackUnits(els).length < 2) return toast("Select two or more objects to group.");
+  if (els.some((e) => e.ph || e.type === "table")) return toast("Tables and the slide's own title and text boxes can't be grouped.");
+  tx("Group", () => {
+    const id = newId("g");
+    for (const e of els) e.group = [id, ...(e.group ?? [])];
+    // The group sits together where its top object was.
+    const top = slide.els.indexOf(els[els.length - 1]);
+    slide.els = [...slide.els.slice(0, top + 1).filter((e) => !ids.has(e.id)), ...els, ...slide.els.slice(top + 1)];
+    S.sel = els.map((e) => e.id);
+  });
+}
+
+export function ungroup() {
+  const slide = curSlide();
+  const ids = new Set(withGroups(slide, S.sel));
+  if (!slide.els.some((e) => ids.has(e.id) && e.group)) return;
+  tx("Ungroup", () => {
+    for (const e of slide.els) {
+      if (!ids.has(e.id) || !e.group) continue;
+      if (e.group.length > 1) e.group = e.group.slice(1);
+      else delete e.group;
+    }
+    S.sel = [...ids];
+  });
+}
+
+/** Moves whole groups along with their objects: runs `fn` once for each unit of the selection. */
+function updateUnits(label: string, els: El[], fn: (box: { x: number; y: number; w: number; h: number }, unit: El[]) => { dx: number; dy: number }) {
+  const moves = new Map<string, { dx: number; dy: number }>();
+  for (const u of selUnits(els)) {
+    const b = bounds(u);
+    const m = fn({ x: b.x1, y: b.y1, w: b.x2 - b.x1, h: b.y2 - b.y1 }, u);
+    for (const e of u) moves.set(e.id, m);
+  }
+  update(label, (e) => {
+    const m = moves.get(e.id)!;
+    e.x = Math.round(e.x + m.dx);
+    e.y = Math.round(e.y + m.dy);
+  }, els);
+}
+
+/** The selection as whole groups and single objects. Objects picked out of one group count separately. */
+function selUnits(els: El[]): El[][] {
+  return withGroups(curSlide(), els.map((e) => e.id)).length === els.length ? stackUnits(els) : els.map((e) => [e]);
 }
 
 /** Aligns to the slide for one element, or to each other for several. */
 export function align(how: "left" | "center" | "right" | "top" | "middle" | "bottom") {
   const els = selEls();
   if (!els.length) return;
-  const single = els.length === 1;
+  const single = selUnits(els).length === 1;
   const box = single ? { x1: 0, y1: 0, x2: S.pres.width, y2: S.pres.height } : bounds(els);
-  update("Align", (e) => {
+  updateUnits("Align", els, (e) => {
     switch (how) {
-      case "left": e.x = box.x1; break;
-      case "center": e.x = Math.round((box.x1 + box.x2) / 2 - e.w / 2); break;
-      case "right": e.x = box.x2 - e.w; break;
-      case "top": e.y = box.y1; break;
-      case "middle": e.y = Math.round((box.y1 + box.y2) / 2 - e.h / 2); break;
-      case "bottom": e.y = box.y2 - e.h; break;
+      case "left": return { dx: box.x1 - e.x, dy: 0 };
+      case "center": return { dx: (box.x1 + box.x2) / 2 - e.w / 2 - e.x, dy: 0 };
+      case "right": return { dx: box.x2 - e.w - e.x, dy: 0 };
+      case "top": return { dx: 0, dy: box.y1 - e.y };
+      case "middle": return { dx: 0, dy: (box.y1 + box.y2) / 2 - e.h / 2 - e.y };
+      case "bottom": return { dx: 0, dy: box.y2 - e.h - e.y };
     }
-  }, els);
+  });
 }
 
 export function distribute(axis: "h" | "v") {
   const els = selEls();
-  if (els.length < 3) return toast("Select three or more objects to distribute.");
-  const sorted = [...els].sort((a, b) => (axis === "h" ? a.x - b.x : a.y - b.y));
+  const boxes = selUnits(els).map((u) => {
+    const b = bounds(u);
+    return { id: u[0].id, x: b.x1, y: b.y1, w: b.x2 - b.x1, h: b.y2 - b.y1 };
+  });
+  if (boxes.length < 3) return toast("Select three or more objects to distribute.");
+  const sorted = boxes.sort((a, b) => (axis === "h" ? a.x - b.x : a.y - b.y));
   const first = sorted[0], last = sorted[sorted.length - 1];
   const span = axis === "h" ? last.x + last.w - first.x : last.y + last.h - first.y;
   const used = sorted.reduce((n, e) => n + (axis === "h" ? e.w : e.h), 0);
@@ -388,13 +461,13 @@ export function distribute(axis: "h" | "v") {
   const pos = new Map<string, number>();
   let p = axis === "h" ? first.x : first.y;
   for (const e of sorted) {
-    pos.set(e.id, Math.round(p));
+    pos.set(e.id, p);
     p += (axis === "h" ? e.w : e.h) + gap;
   }
-  update("Distribute", (e) => {
-    if (axis === "h") e.x = pos.get(e.id)!;
-    else e.y = pos.get(e.id)!;
-  }, els);
+  updateUnits("Distribute", els, (b, unit) => {
+    const to = pos.get(unit[0].id)!;
+    return axis === "h" ? { dx: to - b.x, dy: 0 } : { dx: 0, dy: to - b.y };
+  });
 }
 
 export function bounds(els: El[]) {
@@ -407,16 +480,47 @@ export function bounds(els: El[]) {
 }
 
 export function rotateBy(deg: number) {
-  update("Rotate", (e) => {
-    e.rot = ((((e.rot ?? 0) + deg) % 360) + 360) % 360 || undefined;
-  });
+  const els = selEls();
+  const centre = centres(els);
+  update("Rotate", (e) => Object.assign(e, turned(e, centre.get(e.id)!, deg)), els);
+}
+
+/** The middle of each object's group (or of the object itself), which it turns and flips around. */
+function centres(els: El[]) {
+  const m = new Map<string, { x: number; y: number }>();
+  for (const u of selUnits(els)) {
+    const b = bounds(u);
+    for (const e of u) m.set(e.id, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+  }
+  return m;
+}
+
+/** Where an object ends up when it turns around a point. */
+export function turned(e: El, c: { x: number; y: number }, deg: number): Pick<El, "x" | "y" | "rot"> {
+  const a = (deg * Math.PI) / 180;
+  const dx = e.x + e.w / 2 - c.x, dy = e.y + e.h / 2 - c.y;
+  return {
+    x: Math.round(c.x + dx * Math.cos(a) - dy * Math.sin(a) - e.w / 2),
+    y: Math.round(c.y + dx * Math.sin(a) + dy * Math.cos(a) - e.h / 2),
+    rot: ((((e.rot ?? 0) + deg) % 360) + 360) % 360 || undefined,
+  };
 }
 
 export function flip(axis: "h" | "v") {
+  const els = selEls();
+  const centre = centres(els);
   update("Flip", (e) => {
-    if (axis === "h") e.flipH = !e.flipH || undefined;
-    else e.flipV = !e.flipV || undefined;
-  });
+    const c = centre.get(e.id)!;
+    if (axis === "h") {
+      e.flipH = !e.flipH || undefined;
+      e.x = Math.round(2 * c.x - e.x - e.w);
+    } else {
+      e.flipV = !e.flipV || undefined;
+      e.y = Math.round(2 * c.y - e.y - e.h);
+    }
+    // In a group, a tilted object leans the other way once mirrored.
+    if (e.group && e.rot) e.rot = 360 - e.rot;
+  }, els);
 }
 
 // ---------- creating elements ----------
@@ -506,30 +610,57 @@ export function insertEl(el: El, target: El | null = null) {
 // ---------- animations ----------
 
 export function nextAnimOrder(): number {
-  const all = curSlide()?.els.filter((e) => e.anim).map((e) => e.anim!.order) ?? [];
+  const all = curSlide() ? slideAnims(curSlide()).map((p) => p.a.order) : [];
   return all.length ? Math.max(...all) + 1 : 1;
 }
 
-export function setAnimation(effect: string | null) {
+/** Which of an object's animations the timing boxes show: the last one chosen, or the first it has. */
+export function activeSlot(el: El | undefined): AnimSlot | undefined {
+  if (!el) return undefined;
+  return el[S.animSlot] ? S.animSlot : ANIM_SLOTS.find((k) => el[k]);
+}
+
+/** Changes one animation of the given objects. */
+export function updateAnim(label: string, els: El[], slot: AnimSlot | null, patch: Partial<Anim>) {
+  update(label, (e) => {
+    const k = slot ?? activeSlot(e);
+    const a = k && animOf(e, k);
+    if (a) Object.assign(a, patch);
+    if (a && a.byPara === undefined) delete a.byPara;
+  }, els.filter(isAnimated));
+}
+
+/** Adds, changes or removes an animation. Several objects at once play together, on one click. */
+export function setAnimation(effect: string | null, slot: AnimSlot = "anim") {
   const els = selEls();
   if (!els.length) return toast("Select an object to animate.");
+  S.animSlot = slot;
+  let order = nextAnimOrder();
+  let first = true;
   update("Animation", (e) => {
-    if (!effect) delete e.anim;
-    else e.anim = e.anim ? { ...e.anim, effect: effect as never } : { effect: effect as never, trigger: "click", dur: 500, delay: 0, order: nextAnimOrder() };
+    if (!effect) {
+      for (const k of ANIM_SLOTS) delete e[k];
+      return;
+    }
+    const cur = animOf(e, slot);
+    const next = cur ? { ...cur, effect } : { effect, trigger: first ? "click" : "with", dur: slot === "emph" ? 1000 : 500, delay: 0, order: order++ };
+    (e as unknown as Record<AnimSlot, unknown>)[slot] = next;
+    first = false;
   }, els);
 }
 
 export function reorderAnimation(dir: -1 | 1) {
   const el = selEls()[0];
-  if (!el?.anim) return;
-  const list = curSlide().els.filter((e) => e.anim).sort((a, b) => a.anim!.order - b.anim!.order);
-  const i = list.findIndex((e) => e.id === el.id);
+  const slot = activeSlot(el);
+  if (!slot) return;
+  const list: AnimPlay[] = slideAnims(curSlide());
+  const i = list.findIndex((p) => p.el.id === el.id && p.slot === slot);
   const j = i + dir;
   if (j < 0 || j >= list.length) return;
   tx("Reorder Animation", () => {
-    const a = curSlide().els.find((e) => e.id === list[i].id)!;
-    const b = curSlide().els.find((e) => e.id === list[j].id)!;
-    [a.anim!.order, b.anim!.order] = [b.anim!.order, a.anim!.order];
+    // Orders can be equal in files from elsewhere, so number them all afresh.
+    [list[i], list[j]] = [list[j], list[i]];
+    list.forEach((p, k) => (p.a.order = k + 1));
   });
 }
 

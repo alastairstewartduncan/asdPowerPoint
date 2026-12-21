@@ -2,7 +2,7 @@
 import "./slide.css";
 import "./styles.css";
 import { S, curSlide } from "./state";
-import { hasText, type El } from "./model";
+import { hasText, isAnimated, outerGroup, stackUnits, type El } from "./model";
 import { h, icon, popupMenu } from "./ui/dom";
 import { buildRibbon, updateRibbon, loadSystemFonts, selectTab } from "./ui/ribbon";
 import { buildBackstage, openBackstage, closeBackstage } from "./ui/backstage";
@@ -93,7 +93,7 @@ async function boot() {
   });
   window.api.onOpenPath((p) => files.openPresentation(p));
 
-  // Drag and drop: presentations open, pictures go on the slide.
+  // Drag and drop: presentations open, pictures, videos and sounds go on the slide.
   document.addEventListener("dragover", (e) => {
     if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
   });
@@ -112,6 +112,9 @@ async function boot() {
         r.readAsDataURL(f);
       });
       ins.insertPictureData(url, null);
+    } else if (/^(video|audio)\//.test(f.type)) {
+      e.preventDefault();
+      ins.insertMediaFile(f);
     }
   });
 
@@ -166,12 +169,15 @@ function objectMenu(e: MouseEvent, el: El | null) {
   if (el.type === "chart") items.push(cmdItem("chart.data"), cmdItem("chart.type"));
   if (el.type === "table") items.push(cmdItem("tbl.rowBelow"), cmdItem("tbl.colRight"), cmdItem("tbl.delRow"), cmdItem("tbl.delCol"));
   if (el.type === "image") items.push(cmdItem("pic.change"), cmdItem("pic.crop"), cmdItem("pic.background"));
-  if (el.type === "shape") items.push(cmdItem("shape.change"));
+  if (el.type === "media") items.push(cmdItem("media.autoplay"), cmdItem("media.loop"));
+  if (el.type === "shape" && !el.geom) items.push(cmdItem("shape.change"));
+  if (ops.canGroup()) items.push(cmdItem("arr.group"));
+  if (ops.canUngroup()) items.push(cmdItem("arr.ungroup"));
   items.push("sep",
     { label: "Bring to Front", icon: "BringToFront", run: () => run("arr.front") },
     { label: "Send to Back", icon: "SendToBack", run: () => run("arr.back") },
     "sep", cmdItem("ins.link", el.link ? "Edit link" : "Link"), cmdItem("shape.alt", "Edit alt text"), cmdItem("shape.size", "Size and position…"),
-    "sep", { label: el.anim ? "Animation…" : "Animate", icon: "Star", run: () => selectTab("animations") },
+    "sep", { label: isAnimated(el) ? "Animation…" : "Animate", icon: "Star", run: () => selectTab("animations") },
     cmdItem("edit.duplicate"), cmdItem("edit.delete"));
   menuAt(e.clientX, e.clientY, items);
 }
@@ -233,10 +239,12 @@ function canvasKeys(e: KeyboardEvent) {
   if (k === "Tab") {
     const slide = curSlide();
     if (!slide.els.length) return;
-    const i = els.length ? slide.els.findIndex((x) => x.id === els[0].id) : -1;
-    const n = slide.els.length;
-    const next = slide.els[((i + (e.shiftKey ? -1 : 1)) % n + n) % n];
-    ops.select([next.id]);
+    // Inside a group, Tab goes through its objects; otherwise it goes from one group or object to the next.
+    const g = els.length === 1 ? outerGroup(els[0]) : undefined;
+    const units = g ? slide.els.filter((x) => outerGroup(x) === g).map((x) => [x]) : stackUnits(slide.els);
+    const i = els.length ? units.findIndex((u) => u.includes(els[0])) : -1;
+    const n = units.length;
+    ops.select(units[((i + (e.shiftKey ? -1 : 1)) % n + n) % n].map((x) => x.id));
     e.preventDefault();
     return;
   }
@@ -290,7 +298,7 @@ function refreshNow() {
   document.getElementById("st-zoom")!.textContent = `${Math.round(S.zoomNow * 100)}%`;
   (document.querySelector(".zoom-slider") as HTMLInputElement).value = String(Math.round(S.zoomNow * 100));
   const as = document.getElementById("autosave-state");
-  if (as && S.dirty) as.textContent = S.settings.autosave && S.file.path ? "AutoSave on" : "";
+  if (as && S.dirty) as.textContent = files.canAutosave() ? "AutoSave on" : S.settings.autosave && S.file.path ? "Press Save to keep your changes" : "";
 
   updateRibbon();
   updateSlidesPane();

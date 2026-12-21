@@ -55,10 +55,27 @@ export interface TextBody {
   columns?: number;
 }
 
+export interface GradientStop {
+  /** Position along the gradient, 0–1. */
+  at: number;
+  color: Color;
+  alpha?: number;
+}
+
+export interface Gradient {
+  stops: GradientStop[];
+  /** Direction in degrees clockwise: 0 runs left to right, 90 runs top to bottom. */
+  angle: number;
+  /** Spreads out from the centre instead of running in a line. */
+  radial?: boolean;
+}
+
 export interface Fill {
+  /** The colour, or the first colour of a gradient. */
   color: Color;
   /** 0 = opaque, 1 = clear. */
   alpha?: number;
+  grad?: Gradient;
 }
 
 export interface Line {
@@ -66,14 +83,25 @@ export interface Line {
   /** Points. */
   width: number;
   dash?: "solid" | "dash" | "dot" | "dashDot";
+  /** 0 = opaque, 1 = clear. */
+  alpha?: number;
   head?: "none" | "arrow" | "triangle" | "oval";
   tail?: "none" | "arrow" | "triangle" | "oval";
 }
 
 export type AnimEffect = "appear" | "fade" | "fly-bottom" | "fly-left" | "fly-right" | "fly-top" | "zoom" | "wipe" | "float" | "split";
 
-export interface Anim {
-  effect: AnimEffect;
+export type EmphasisEffect = "pulse" | "spin" | "grow" | "teeter";
+
+/** An object can come in, draw attention to itself and leave: one animation of each kind. */
+export type AnimSlot = "anim" | "emph" | "exit";
+export const ANIM_SLOTS: AnimSlot[] = ["anim", "emph", "exit"];
+
+/** How big "Grow" makes an object. */
+export const GROW = 1.5;
+
+export interface Anim<E = AnimEffect> {
+  effect: E;
   /** Start on click, with the previous animation, or after it. */
   trigger: "click" | "with" | "after";
   /** Milliseconds. */
@@ -81,8 +109,8 @@ export interface Anim {
   delay: number;
   /** Position in the slide's animation order. */
   order: number;
-  /** Bring text in one paragraph at a time. */
-  byPara?: boolean;
+  /** Bring text in one paragraph at a time: one after another (true), or one for each click. */
+  byPara?: boolean | "click";
 }
 
 export type TransitionType = "none" | "fade" | "push" | "wipe" | "cover" | "uncover" | "split" | "zoom" | "reveal" | "flip" | "morph";
@@ -120,7 +148,14 @@ interface Base {
   name?: string;
   /** Placeholder role (text that follows the layout and shows a prompt when empty). */
   ph?: PlaceholderRole;
+  /** Entrance animation. */
   anim?: Anim;
+  /** Emphasis animation. */
+  emph?: Anim<EmphasisEffect>;
+  /** Exit animation: the entrance effects played backwards. */
+  exit?: Anim;
+  /** The groups this belongs to, outermost first. */
+  group?: string[];
   link?: string;
   alt?: string;
   /** Shadow under the element. */
@@ -136,9 +171,20 @@ export interface TextEl extends Base {
   line?: Line | null;
 }
 
+/** A freeform outline: an SVG path of absolute M, L, C, Q and Z commands in a w × h box, stretched to fit the shape. */
+export interface Geometry {
+  w: number;
+  h: number;
+  d: string;
+}
+
 export interface ShapeEl extends Base {
   type: "shape";
   shape: ShapeKind;
+  /** A freeform outline, used instead of `shape`. */
+  geom?: Geometry;
+  /** Corner size of a rounded rectangle as a fraction of its shorter side (normally 1/6). */
+  radius?: number;
   fill?: Fill | null;
   line?: Line | null;
   text?: TextBody;
@@ -197,10 +243,24 @@ export interface ChartEl extends Base {
   stacked?: boolean;
 }
 
-export type El = TextEl | ShapeEl | ImageEl | TableEl | ChartEl;
+export interface MediaEl extends Base {
+  type: "media";
+  media: "video" | "audio";
+  /** data: URL. */
+  src: string;
+  /** data: URL of the picture shown until a video plays. */
+  poster?: string;
+  /** Start by itself when the slide appears. */
+  autoplay?: boolean;
+  loop?: boolean;
+  muted?: boolean;
+}
+
+export type El = TextEl | ShapeEl | ImageEl | TableEl | ChartEl | MediaEl;
 
 export interface Background {
   color?: Color;
+  grad?: Gradient;
   /** data: URL of a picture that fills the slide. */
   image?: string;
 }
@@ -406,9 +466,9 @@ export function isTitleLike(slide: Slide): boolean {
   return slide.layout === "title" || slide.layout === "section";
 }
 
-export function slideBackground(slide: Slide, pres: Presentation): { color: string; image?: string } {
+export function slideBackground(slide: Slide, pres: Presentation): { color: string; image?: string; grad?: Gradient } {
   if (slide.bg?.image) return { color: resolveColor(slide.bg.color ?? "@bg", pres.theme), image: slide.bg.image };
-  if (slide.bg?.color) return { color: resolveColor(slide.bg.color, pres.theme) };
+  if (slide.bg?.color) return { color: resolveColor(slide.bg.color, pres.theme), grad: slide.bg.grad };
   const t = pres.theme;
   return { color: t.darkTitle && isTitleLike(slide) ? t.colors.bg2 : t.colors.bg };
 }
@@ -439,20 +499,61 @@ export function isLine(el: El): boolean {
   return el.type === "shape" && (el.shape === "line" || el.shape === "arrow");
 }
 
-/** Animated elements of a slide in play order. */
-export function animatedEls(slide: Slide): El[] {
-  return slide.els.filter((e) => e.anim).sort((a, b) => a.anim!.order - b.anim!.order);
+/** One animation as it plays: an object's effect, or the part of it that brings in some of its paragraphs. */
+export interface AnimPlay {
+  el: El;
+  slot: AnimSlot;
+  a: Anim<AnimEffect | EmphasisEffect>;
+  /** The paragraphs that play, when they don't all come in together. */
+  paras?: number[];
+}
+
+/** An object's animation of one kind. */
+export function animOf(el: El, slot: AnimSlot): Anim<AnimEffect | EmphasisEffect> | undefined {
+  return el[slot];
+}
+
+export function isAnimated(el: El): boolean {
+  return ANIM_SLOTS.some((k) => el[k]);
+}
+
+/** A slide's animations in play order, one entry for each effect. */
+export function slideAnims(slide: Slide): AnimPlay[] {
+  return slide.els
+    .flatMap((el) => ANIM_SLOTS.flatMap((slot) => (el[slot] ? [{ el, slot, a: animOf(el, slot)! }] : [])))
+    .sort((x, y) => x.a.order - y.a.order);
+}
+
+/** The paragraphs that come in together: each top-level one brings its sub-points along. */
+export function paraGroups(el: El): number[][] {
+  const out: number[][] = [];
+  const paras = (el as TextEl).text?.paras ?? [];
+  paras.forEach((p, i) => {
+    if (!p.runs.some((r) => r.text)) return;
+    if (!out.length || !(p.level ?? 0)) out.push([i]);
+    else out[out.length - 1].push(i);
+  });
+  return out;
+}
+
+/** Animations in play order, with text that comes in by paragraph split into its parts. */
+export function animPlays(slide: Slide): AnimPlay[] {
+  return slideAnims(slide).flatMap((p) => {
+    const parts = p.slot === "anim" && p.a.byPara ? paraGroups(p.el) : [];
+    if (parts.length < 2) return [p];
+    return parts.map((paras, i) => ({ ...p, paras, a: i ? { ...p.a, trigger: p.a.byPara === "click" ? ("click" as const) : ("after" as const) } : p.a }));
+  });
 }
 
 /**
  * A slide's animations grouped into steps: step 0 plays when the slide appears (animations set to
  * "with previous" or "after previous" before the first click), then one step per click.
  */
-export function animSteps(slide: Slide): El[][] {
-  const steps: El[][] = [[]];
-  for (const e of animatedEls(slide)) {
-    if (e.anim!.trigger === "click") steps.push([e]);
-    else steps[steps.length - 1].push(e);
+export function animSteps(slide: Slide): AnimPlay[][] {
+  const steps: AnimPlay[][] = [[]];
+  for (const p of animPlays(slide)) {
+    if (p.a.trigger === "click") steps.push([p]);
+    else steps[steps.length - 1].push(p);
   }
   return steps;
 }
@@ -460,4 +561,51 @@ export function animSteps(slide: Slide): El[][] {
 /** Number of clicks a slide's animations need. */
 export function clickSteps(slide: Slide): number {
   return animSteps(slide).length - 1;
+}
+
+// ---------- groups ----------
+
+/** The outermost group an object is in. */
+export function outerGroup(el: El): string | undefined {
+  return el.group?.[0];
+}
+
+/** The ids with everything grouped with them. */
+export function withGroups(slide: Slide, ids: string[]): string[] {
+  const groups = new Set(slide.els.filter((e) => ids.includes(e.id)).map(outerGroup).filter(Boolean));
+  if (!groups.size) return ids;
+  return slide.els.filter((e) => ids.includes(e.id) || groups.has(outerGroup(e))).map((e) => e.id);
+}
+
+/** Objects in stacking order, with each group as one unit. */
+export function stackUnits(els: El[]): El[][] {
+  const units: El[][] = [];
+  const seen = new Map<string, El[]>();
+  for (const e of els) {
+    const g = outerGroup(e);
+    const unit = g ? seen.get(g) : undefined;
+    if (unit) unit.push(e);
+    else {
+      units.push([e]);
+      if (g) seen.set(g, units[units.length - 1]);
+    }
+  }
+  return units;
+}
+
+/** Gives copied objects new ids, and new groups that match the ones they were copied with. */
+export function freshIds(els: El[]): El[] {
+  const groups = new Map<string, string>();
+  for (const e of els) {
+    e.id = newId();
+    if (e.group) e.group = e.group.map((g) => groups.get(g) ?? (groups.set(g, newId("g")), groups.get(g)!));
+  }
+  return els;
+}
+
+/** A gradient's colours halfway along, for reading text against it. */
+export function gradientMiddle(g: Gradient, theme: Theme): string {
+  const mix = [0, 0, 0];
+  for (const s of g.stops) hexToRgb(resolveColor(s.color, theme)).forEach((v, i) => (mix[i] += v / g.stops.length));
+  return rgbToHex(mix[0], mix[1], mix[2]);
 }

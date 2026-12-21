@@ -29,3 +29,10 @@
 .slide .ph-insert { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; gap: 14px; }
 .slide .ph-insert-btn { width: 56px; height: 56px; border-radius: 8px; border: 1px solid rgba(128,128,128,.35); background: rgba(255,255,255,.7); color: #777; display: grid; place-items: center; cursor: pointer; }
 .slide .ph-insert-btn:hover { color: #c43e1c; border-color: #c43e1c; background: #fff; }
+.slide .has-link { cursor: pointer; }
+.slide .media-still { background: #1b1b1b; }
+.slide .media-live { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; }
+.slide video.media-live { background: #000; }
+.slide .media-badge { position: absolute; left: 50%; top: 50%; width: min(72px, 60%); aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; display: grid; place-items: center; pointer-events: none; }
+.slide .media-badge svg { width: 56%; height: 56%; }
+.slide .media-badge.audio { width: 100%; height: 100%; aspect-ratio: auto; background: #595959; }

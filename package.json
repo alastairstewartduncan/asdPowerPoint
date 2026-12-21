@@ -1,8 +1,8 @@
 {
   "name": "asd-powerpoint",
   "productName": "A.S.D PowerPoint",
-  "version": "0.1.0",
-  "description": "A Windows presentation app with PowerPoint (.pptx) support, themes, templates, slide shows with presenter view, PDF export, printing and an AI presentation assistant.",
+  "version": "0.2.0",
+  "description": "A Windows and Android presentation app with PowerPoint (.pptx) support, themes, templates, slide shows with presenter view, PDF export, printing and an AI presentation assistant.",
   "author": "Alastair Duncan",
   "license": "UNLICENSED",
   "private": true,
@@ -13,12 +13,18 @@
     "start": "electron .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "npm run build && node test/e2e/smoke.mjs",
+    "test:e2e": "npm run build && node test/e2e/smoke.mjs && node test/e2e/features.mjs",
     "dist": "npm run build && electron-builder --win --publish never",
-    "dist:dir": "npm run build && electron-builder --win dir --publish never"
+    "dist:dir": "npm run build && electron-builder --win dir --publish never",
+    "test:mobile": "vite build --config vite.mobile.config.mts && node test/e2e/mobile.mjs",
+    "build:android": "vite build --config vite.mobile.config.mts && cap sync android",
+    "android:apk": "npm run build:android && cd android && ./gradlew assembleRelease"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "@types/node": "^26.6.12",
     "@xmldom/xmldom": "^0.9.8",
     "electron": "^45.8.2",
