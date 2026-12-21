@@ -102,7 +102,7 @@ npm run dev          # build and launch the app
 npm test             # unit tests (pptx round trips and reading other apps' files)
 npm run test:e2e     # launches the app and exercises the UI (Linux needs xvfb-run)
 npm run test:mobile  # exercises the Android app's page with touch, at phone and tablet size
-npm run android:apk  # build the Android app (needs Java 21, the Android SDK and the signing settings below)
+npm run android:apk  # build the Android app (needs Node.js 24, Java 21, the Android SDK and the signing settings below)
 npm run dist         # build the Windows installer into release/ (run on Windows)
 ```
 
