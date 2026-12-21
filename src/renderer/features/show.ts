@@ -1,7 +1,8 @@
 // Slide shows: full-screen playback with transitions and animations, presenter view (on a second
-// screen when there is one), black and white screens, a laser pointer and rehearsed timings.
-import type { ShowMessage } from "../../shared/types";
-import { animSteps, clickSteps, type El, type Presentation, type Slide, type Transition } from "../model";
+// screen when there is one), black and white screens, a laser pointer, drawing on slides, zooming in,
+// videos and sounds, and rehearsed timings.
+import type { InkStroke, ShowMessage } from "../../shared/types";
+import { GROW, PT, animSteps, clickSteps, clone, newId, paraGroups, type AnimPlay, type El, type Geometry, type Presentation, type ShapeEl, type Slide, type Transition } from "../model";
 import { renderSlide, scaledSlide } from "../render";
 import { S } from "../state";
 import * as ops from "../ops";
@@ -13,6 +14,20 @@ const reduceMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)
 
 type ScreenMode = "normal" | "black" | "white";
 
+const part = (node: HTMLElement, id: string) => node.querySelector<HTMLElement>(`[data-id="${id}"]`);
+
+/** A drawn line as a smooth path, measured from (ox, oy). */
+function inkPath(pts: [number, number][], ox = 0, oy = 0): string {
+  const f = (v: number) => String(+v.toFixed(1));
+  const at = (x: number, y: number) => `${f(x - ox)} ${f(y - oy)}`;
+  const [first, ...rest] = pts;
+  let d = `M${at(...first)}`;
+  if (!rest.length) return `${d} L${at(first[0] + 0.1, first[1])}`;
+  // Curves through the points in between, so that quick strokes don't look angular.
+  for (let i = 0; i < rest.length - 1; i++) d += ` Q${at(...rest[i])} ${at((rest[i][0] + rest[i + 1][0]) / 2, (rest[i][1] + rest[i + 1][1]) / 2)}`;
+  return `${d} L${at(...rest[rest.length - 1])}`;
+}
+
 export class Player {
   stage: HTMLDivElement;
   cur: HTMLDivElement | null = null;
@@ -22,12 +37,21 @@ export class Player {
   private laserEl: HTMLDivElement;
   private ro: ResizeObserver;
   private running: Animation[] = [];
+  private inkEl: SVGSVGElement;
+  /** What has been drawn, by slide index. */
+  ink = new Map<number, InkStroke[]>();
+  /** How far the show is zoomed in, and the point (as fractions of the slide) in the middle. */
+  zoom = { k: 1, x: 0.5, y: 0.5 };
 
-  constructor(public host: HTMLElement, public pres: Presentation) {
+  /** `sound` is off for the presenter's own copy when the audience window plays, and "none" stops videos starting at all. */
+  constructor(public host: HTMLElement, public pres: Presentation, private sound: "on" | "muted" | "none" = "on") {
     this.stage = h("div", { class: "show-stage" });
     this.screenEl = h("div", { class: "show-screen" });
     this.laserEl = h("div", { class: "laser" });
     host.append(this.stage, this.screenEl, this.laserEl);
+    this.inkEl = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    this.inkEl.setAttribute("class", "show-ink");
+    this.inkEl.setAttribute("viewBox", `0 0 ${pres.width} ${pres.height}`);
     this.ro = new ResizeObserver(() => this.fit());
     this.ro.observe(host);
   }
@@ -35,6 +59,7 @@ export class Player {
   destroy() {
     this.ro.disconnect();
     this.finishAll();
+    this.pauseMedia();
     this.stage.remove();
     this.screenEl.remove();
     this.laserEl.remove();
@@ -50,23 +75,103 @@ export class Player {
     const r = this.host.getBoundingClientRect();
     this.stage.style.width = `${this.pres.width}px`;
     this.stage.style.height = `${this.pres.height}px`;
-    this.stage.style.transform = `translate(${(r.width - this.pres.width * k) / 2}px, ${(r.height - this.pres.height * k) / 2}px) scale(${k})`;
+    const z = k * this.zoom.k;
+    // Zoomed in, the chosen point is in the middle, but never so far over that the slide's edge comes away from the side.
+    const place = (box: number, size: number, at: number) => (size <= box ? (box - size) / 2 : Math.min(0, Math.max(box - size, box / 2 - at * size)));
+    this.stage.style.transform = `translate(${place(r.width, this.pres.width * z, this.zoom.x)}px, ${place(r.height, this.pres.height * z, this.zoom.y)}px) scale(${z})`;
+  }
+
+  setZoom(k: number, x: number, y: number) {
+    this.zoom = { k, x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
+    this.fit();
+  }
+
+  // ----- drawing -----
+
+  drawInk() {
+    this.stage.append(this.inkEl);
+    this.inkEl.replaceChildren(...(this.ink.get(this.slideIndex) ?? []).map((k) => {
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", inkPath(k.pts));
+      p.setAttribute("stroke", k.color);
+      p.setAttribute("stroke-width", String(k.width));
+      if (k.see) p.setAttribute("class", "see-through");
+      return p;
+    }));
+  }
+
+  // ----- videos and sounds -----
+
+  private media(node: HTMLElement | null = this.cur) {
+    return node ? [...node.querySelectorAll<HTMLMediaElement>(".media-live")] : [];
+  }
+
+  pauseMedia(node: HTMLElement | null = this.cur) {
+    for (const m of this.media(node)) m.pause();
+  }
+
+  /** Starts the videos and sounds that play by themselves, once they are on the slide. */
+  private startMedia() {
+    if (this.sound === "none") return;
+    for (const m of this.media()) {
+      if (!m.dataset.autoplay || m.dataset.started || m.closest<HTMLElement>("[data-id]")?.style.visibility === "hidden") continue;
+      m.dataset.started = "1";
+      void m.play().catch(() => {});
+    }
+  }
+
+  /** Plays or pauses a video or sound, and says what it did. */
+  playMedia(id: string, play?: boolean, time?: number): { play: boolean; time: number } | null {
+    const m = this.cur && part(this.cur, id)?.querySelector<HTMLMediaElement>(".media-live");
+    if (!m) return null;
+    const on = play ?? m.paused;
+    if (time !== undefined && Math.abs(m.currentTime - time) > 0.5) m.currentTime = time;
+    if (on) void m.play().catch(() => {});
+    else m.pause();
+    return { play: on, time: m.currentTime };
   }
 
   private build(slideIndex: number, step: number): HTMLDivElement {
     const slide = this.pres.slides[slideIndex];
     const node = renderSlide(slide, this.pres, { mode: "show", number: slideIndex + 1 });
     node.classList.add("show-slide");
-    // Elements that appear on later clicks start hidden.
+    if (this.sound === "muted") for (const m of this.media(node)) m.muted = true;
+    this.settle(node, slide, step);
+    return node;
+  }
+
+  /** Puts everything where it is once the animations up to a step have played. */
+  private settle(node: HTMLElement, slide: Slide, step: number, exits = true) {
     const steps = animSteps(slide);
-    steps.forEach((group, i) => {
-      if (i <= step) return;
-      for (const e of group) {
-        const n = node.querySelector<HTMLElement>(`[data-id="${e.id}"]`);
-        if (n) n.style.visibility = "hidden";
+    const seen = new Set<string>();
+    for (const p of steps.flat()) {
+      if (seen.has(p.el.id) || p.slot === "emph") continue;
+      seen.add(p.el.id);
+      const n = part(node, p.el.id);
+      if (!n) continue;
+      // Objects that come in start hidden.
+      n.style.visibility = p.slot === "anim" ? "hidden" : "";
+      n.style.scale = "";
+      if (p.paras) for (const x of this.paras(n, paraGroups(p.el).flat())) x.style.visibility = "hidden";
+    }
+    steps.slice(0, step + 1).forEach((group, i) => {
+      for (const p of group) {
+        const n = part(node, p.el.id);
+        if (!n) continue;
+        if (p.slot === "anim") {
+          n.style.visibility = "";
+          if (p.paras) for (const x of this.paras(n, p.paras)) x.style.visibility = "";
+        } else if (p.slot === "emph") {
+          if (p.a.effect === "grow") n.style.scale = String(GROW);
+        } else if (exits || i < step) n.style.visibility = "hidden";
       }
     });
-    return node;
+    for (const m of this.media(node)) if (m.closest<HTMLElement>("[data-id]")?.style.visibility === "hidden") m.pause();
+  }
+
+  private paras(n: HTMLElement, which: number[]): HTMLElement[] {
+    const all = n.querySelectorAll<HTMLElement>(".para");
+    return which.map((i) => all[i]).filter(Boolean);
   }
 
   finishAll() {
@@ -91,28 +196,28 @@ export class Player {
       return;
     }
     const startStep = how === "transition" ? 0 : step;
+    // Step 0 (animations that start with the slide) plays after the transition.
     const next = this.build(slideIndex, how === "transition" ? -1 : startStep);
-    if (how === "transition") {
-      // Step 0 (animations that start with the slide) plays after the transition.
-      for (const e of animSteps(slide)[0]) {
-        const n = next.querySelector<HTMLElement>(`[data-id="${e.id}"]`);
-        if (n) n.style.visibility = "hidden";
-      }
-    }
     const old = this.cur;
     const prevSlide = this.pres.slides[this.slideIndex];
+    this.pauseMedia(old);
     this.stage.append(next);
     this.cur = next;
     this.slideIndex = slideIndex;
     this.step = startStep;
+    this.zoom = { k: 1, x: 0.5, y: 0.5 };
     this.fit();
+    this.drawInk();
     if (how === "transition" && old && slide.transition && slide.transition.type !== "none" && !reduceMotion()) {
       await this.transition(old, next, slide.transition, prevSlide);
     } else if (how === "transition" && !old && slide.transition && slide.transition.type !== "none" && !reduceMotion()) {
       await this.transition(null, next, slide.transition, prevSlide);
     }
     if (old && old !== next) old.remove();
-    if (how === "transition") await this.playStep(next, slide, 0);
+    // Someone may have clicked on already.
+    if (this.cur !== next) return;
+    if (how === "transition" && this.step === 0) await this.playStep(next, slide, 0);
+    else this.startMedia();
   }
 
   private async transition(old: HTMLDivElement | null, next: HTMLDivElement, t: Transition, prevSlide: Slide | undefined) {
@@ -200,63 +305,70 @@ export class Player {
 
   private async playStep(node: HTMLDivElement, slide: Slide, step: number) {
     const group = animSteps(slide)[step] ?? [];
-    if (!group.length) return;
+    // Everything goes where it ends up, except what is leaving, and the animations play over that.
+    this.settle(node, slide, step, false);
+    this.startMedia();
     // "After previous" effects wait for the ones before them.
     let at = 0;
     let end = 0;
     const plays: Promise<unknown>[] = [];
-    for (const e of group) {
-      const an = e.anim!;
-      if (an.trigger === "after") at = end;
-      const n = node.querySelector<HTMLElement>(`[data-id="${e.id}"]`);
+    for (const p of group) {
+      if (p.a.trigger === "after") at = end;
+      const n = part(node, p.el.id);
       if (!n) continue;
-      const start = at + an.delay;
-      end = Math.max(end, start + (an.effect === "appear" ? 0 : an.dur));
-      plays.push(this.animateIn(n, e, start));
+      const start = at + p.a.delay;
+      end = Math.max(end, start + (p.a.effect === "appear" ? 0 : p.a.dur));
+      plays.push(this.animate(n, p, start));
     }
     await Promise.all(plays);
+    if (this.cur === node && this.step === step) this.settle(node, slide, step);
+    // What has left is hidden now, so its animation no longer has to hold it out of sight.
+    for (const a of node.getAnimations({ subtree: true })) if (a.playState === "finished") a.cancel();
   }
 
-  private animateIn(n: HTMLElement, e: El, delay: number): Promise<void> {
-    const an = e.anim!;
+  private async animate(n: HTMLElement, p: AnimPlay, delay: number): Promise<void> {
+    const { el: e, a: an } = p;
+    const dur = reduceMotion() || an.effect === "appear" ? 1 : an.dur;
+    const play = (el: Element, frames: Keyframe[], o: KeyframeAnimationOptions) => this.track(el.animate(frames, { duration: dur, delay, ...o })).finished.catch(() => {});
+    if (p.slot === "emph") {
+      const k = n.style.scale || "1";
+      const frames: Record<string, Keyframe[]> = {
+        pulse: [{ scale: k }, { scale: String(+k * 1.08), opacity: 0.6 }, { scale: k }],
+        spin: [{ rotate: "0deg" }, { rotate: "360deg" }],
+        grow: [{ scale: "1" }, { scale: String(GROW) }],
+        teeter: [{ rotate: "0deg" }, { rotate: "4deg" }, { rotate: "-4deg" }, { rotate: "4deg" }, { rotate: "-4deg" }, { rotate: "0deg" }],
+      };
+      await play(n, frames[an.effect] ?? frames.pulse, { easing: "ease-in-out", fill: "backwards" });
+      return;
+    }
     const H = this.pres.height, W = this.pres.width;
     const base = n.style.transform || "";
-    const dur = reduceMotion() || an.effect === "appear" ? 1 : an.dur;
+    const still = { transform: base || "none" };
     const frames: Keyframe[] = (() => {
       switch (an.effect) {
-        case "fade": return [{ opacity: 0 }, { opacity: 1 }];
-        case "fly-bottom": return [{ transform: `translateY(${H - e.y + 10}px) ${base}` }, { transform: base || "none" }];
-        case "fly-top": return [{ transform: `translateY(${-(e.y + e.h + 10)}px) ${base}` }, { transform: base || "none" }];
-        case "fly-left": return [{ transform: `translateX(${-(e.x + e.w + 10)}px) ${base}` }, { transform: base || "none" }];
-        case "fly-right": return [{ transform: `translateX(${W - e.x + 10}px) ${base}` }, { transform: base || "none" }];
-        case "zoom": return [{ transform: `${base} scale(.1)`, opacity: 0 }, { transform: base || "none", opacity: 1 }];
+        case "fly-bottom": return [{ transform: `translateY(${H - e.y + 10}px) ${base}` }, still];
+        case "fly-top": return [{ transform: `translateY(${-(e.y + e.h + 10)}px) ${base}` }, still];
+        case "fly-left": return [{ transform: `translateX(${-(e.x + e.w + 10)}px) ${base}` }, still];
+        case "fly-right": return [{ transform: `translateX(${W - e.x + 10}px) ${base}` }, still];
+        case "zoom": return [{ transform: `${base} scale(.1)`, opacity: 0 }, still];
         case "wipe": return [{ clipPath: "inset(100% 0 0 0)" }, { clipPath: "inset(0 0 0 0)" }];
-        case "float": return [{ transform: `translateY(40px) ${base}`, opacity: 0 }, { transform: base || "none", opacity: 1 }];
+        case "float": return [{ transform: `translateY(40px) ${base}`, opacity: 0 }, still];
         case "split": return [{ clipPath: "inset(0 50% 0 50%)" }, { clipPath: "inset(0 0% 0 0%)" }];
-        default: return [{ opacity: 1 }, { opacity: 1 }];
+        // The end is left out so that see-through objects fade to their own strength.
+        default: return [{ opacity: 0, offset: 0 }];
       }
     })();
-    const ease = an.effect.startsWith("fly") ? "cubic-bezier(.2,.7,.3,1)" : "ease-out";
-    const paras = an.byPara && e.type === "text" ? [...n.querySelectorAll<HTMLElement>(".para")] : [];
-    if (paras.length > 1) {
-      n.style.visibility = "visible";
-      const ps = paras.map((p, i) => {
-        p.style.visibility = "hidden";
-        return new Promise<void>((res) => {
-          const a = this.track(p.animate(an.effect.startsWith("fly") || an.effect === "float" ? [{ opacity: 0, transform: "translateY(30px)" }, { opacity: 1, transform: "none" }] : frames, { duration: dur, delay: delay + i * dur * 0.8, easing: ease, fill: "backwards" }));
-          setTimeout(() => (p.style.visibility = ""), delay + i * dur * 0.8);
-          a.finished.then(() => res(), () => res());
-        });
-      });
-      return Promise.all(ps).then(() => {});
+    const easing = an.effect.startsWith("fly") ? "cubic-bezier(.2,.7,.3,1)" : "ease-out";
+    if (p.slot === "exit") {
+      await play(n, frames, { easing, direction: "reverse", fill: "forwards" });
+      return;
     }
-    return new Promise((res) => {
-      const reveal = () => (n.style.visibility = "");
-      if (delay > 0) setTimeout(reveal, delay);
-      else reveal();
-      const a = this.track(n.animate(frames, { duration: dur, delay, easing: ease, fill: "backwards" }));
-      a.finished.then(() => res(), () => res());
-    });
+    if (p.paras) {
+      const moves = an.effect.startsWith("fly") || an.effect === "float";
+      await Promise.all(this.paras(n, p.paras).map((x) => play(x, moves ? [{ opacity: 0, transform: "translateY(30px)" }, { opacity: 1, transform: "none" }] : frames, { easing, fill: "backwards" })));
+      return;
+    }
+    await play(n, frames, { easing, fill: "backwards" });
   }
 
   setScreen(mode: ScreenMode) {
@@ -286,6 +398,11 @@ interface ShowOpts {
   rehearse?: boolean;
 }
 
+type Tool = "none" | "laser" | "pen" | "highlighter" | "eraser" | "zoom";
+
+const INK_COLORS = ["#e81224", "#0078d4", "#107c10", "#ffb900", "#000000", "#ffffff"];
+const HIGHLIGHTS = ["#ffeb3b", "#8ef58e", "#7fdfff", "#ff9ed1"];
+
 let active: Show | null = null;
 
 export function isShowing() {
@@ -299,7 +416,10 @@ class Show {
   pos = 0;
   ended = false;
   screen: ScreenMode = "normal";
-  laser = false;
+  tool: Tool = "none";
+  private colors = { pen: INK_COLORS[0], highlighter: HIGHLIGHTS[0] };
+  private colorRows: HTMLElement[] = [];
+  private toolButtons: [Tool, HTMLElement][] = [];
   audience = false;
   presenterUi: Presenter | null = null;
   timer: number | undefined;
@@ -335,7 +455,7 @@ class Show {
     if (this.opts.presenter) {
       this.audience = await window.api.openAudience().catch(() => false);
       this.presenterUi = new Presenter(this);
-      this.player = new Player(this.presenterUi.holder, this.pres);
+      this.player = new Player(this.presenterUi.holder, this.pres, this.audience ? "muted" : "on");
       if (this.audience) {
         window.api.sendShow({ type: "load", deck: JSON.stringify(this.pres), slide: this.order[this.pos], step: 0 });
       }
@@ -359,34 +479,43 @@ class Show {
     window.addEventListener("keydown", onKey, true);
     this.offs.push(() => window.removeEventListener("keydown", onKey, true));
     this.root.addEventListener("click", (ev) => {
-      const a = (ev.target as HTMLElement).closest("a");
-      if (a) {
-        ev.preventDefault();
-        window.api.openExternal((a as HTMLAnchorElement).href);
-        return;
-      }
-      if ((ev.target as HTMLElement).closest(".show-toolbar, .presenter button, .pv-notes")) return;
-      if (this.presenterUi && !(ev.target as HTMLElement).closest(".pv-current")) return;
+      const t = ev.target as HTMLElement;
+      const a = t.closest("a");
+      if (a) ev.preventDefault();
+      if (t.closest(".show-toolbar, .presenter button, .pv-notes")) return;
+      if (this.presenterUi && !t.closest(".pv-current")) return;
       if (this.ended) return this.stop();
+      // Drawing, rubbing out and zooming use the pointer themselves.
+      if (this.tool !== "none" && this.tool !== "laser") return;
+      const link = a?.getAttribute("href") ?? t.closest<HTMLElement>("[data-link]")?.dataset.link;
+      if (link) return this.follow(link);
+      const media = t.closest(".media-live")?.closest<HTMLElement>("[data-id]")?.dataset.id;
+      if (media) return this.toggleMedia(media);
       this.next();
     });
     this.root.addEventListener("contextmenu", (ev) => {
       ev.preventDefault();
-      this.prev();
+      if (this.tool === "none" || this.tool === "laser") this.prev();
     });
+    this.bindTools();
     this.root.addEventListener("mousemove", (ev) => {
       this.root.classList.add("pointer-active");
       clearTimeout(this.idle);
       this.idle = window.setTimeout(() => this.root.classList.remove("pointer-active"), 2500);
-      if (!this.laser) return;
+      if (this.tool !== "laser") return;
       const p = this.player.toSlide(ev);
       this.player.pointer(p.x, p.y, true);
       if (this.audience) window.api.sendShow({ type: "pointer", x: p.x, y: p.y, visible: true });
     });
-    this.root.addEventListener("wheel", (ev) => (ev.deltaY > 0 ? this.next() : this.prev()), { passive: true });
+    this.root.addEventListener("wheel", (ev) => {
+      if ((ev.target as HTMLElement).closest(".pv-notes, .show-grid")) return;
+      void (ev.deltaY > 0 ? this.next() : this.prev());
+    }, { passive: true });
     this.offs.push(window.api.onShow((m) => {
       if (m.type === "nav") void (m.dir > 0 ? this.next() : this.prev());
       else if (m.type === "end") this.stop();
+      else if (m.type === "link") this.follow(m.to);
+      else if (m.type === "media") this.player.playMedia(m.id, m.play, m.time);
     }));
     this.offs.push(window.api.onAudienceClosed(() => {
       if (this.audience) this.stop();
@@ -394,15 +523,167 @@ class Show {
   }
   private idle: number | undefined;
 
+  // ----- links, videos and sounds -----
+
+  /** Follows a link on the slide: to another slide, or out to the web. */
+  private follow(link: string) {
+    const jump = /^#slide=(\d+)$/.exec(link);
+    if (jump) void this.goto(+jump[1] - 1);
+    else window.api.openExternal(link);
+  }
+
+  private toggleMedia(id: string) {
+    const did = this.player.playMedia(id);
+    if (did && this.audience) window.api.sendShow({ type: "media", id, ...did });
+  }
+
+  // ----- pen, highlighter, eraser and zoom -----
+
+  private bindTools() {
+    let stroke: InkStroke | null = null;
+    let drag: { x: number; y: number; zx: number; zy: number; moved: boolean } | null = null;
+    const at = (ev: PointerEvent): [number, number] => {
+      const p = this.player.toSlide(ev);
+      return [p.x * this.pres.width, p.y * this.pres.height];
+    };
+    this.root.addEventListener("pointerdown", (ev) => {
+      if (this.tool === "none" || this.tool === "laser" || ev.button !== 0 || this.ended) return;
+      if (!(ev.target as HTMLElement).closest(".show-stage")) return;
+      ev.preventDefault();
+      this.root.setPointerCapture(ev.pointerId);
+      if (this.tool === "zoom") {
+        drag = { x: ev.clientX, y: ev.clientY, zx: this.player.zoom.x, zy: this.player.zoom.y, moved: false };
+      } else if (this.tool === "eraser") {
+        drag = { x: 0, y: 0, zx: 0, zy: 0, moved: true };
+        this.rub(at(ev));
+      } else {
+        const hi = this.tool === "highlighter";
+        stroke = { color: this.colors[hi ? "highlighter" : "pen"], width: hi ? 22 : 4, pts: [at(ev)], ...(hi ? { see: true } : {}) };
+        const list = this.player.ink.get(this.slideIndex) ?? [];
+        this.player.ink.set(this.slideIndex, [...list, stroke]);
+        this.inkChanged();
+      }
+    });
+    this.root.addEventListener("pointermove", (ev) => {
+      if (stroke) {
+        const p = at(ev);
+        const last = stroke.pts[stroke.pts.length - 1];
+        if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 2) return;
+        stroke.pts.push(p);
+        this.inkChanged();
+      } else if (drag && this.tool === "eraser") this.rub(at(ev));
+      else if (drag && this.player.zoom.k > 1) {
+        const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+        if (Math.hypot(dx, dy) > 5) drag.moved = true;
+        const k = this.player.scale * this.player.zoom.k;
+        if (drag.moved) this.setZoom(this.player.zoom.k, drag.zx - dx / (this.pres.width * k), drag.zy - dy / (this.pres.height * k));
+      }
+    });
+    const up = (ev: PointerEvent) => {
+      if (drag && this.tool === "zoom" && !drag.moved && ev.type === "pointerup") {
+        const p = this.player.toSlide(ev);
+        if (this.player.zoom.k > 1) this.setZoom(1, 0.5, 0.5);
+        else this.setZoom(2.5, p.x, p.y);
+      }
+      stroke = null;
+      drag = null;
+    };
+    this.root.addEventListener("pointerup", up);
+    this.root.addEventListener("pointercancel", up);
+  }
+
+  /** Rubs out the lines near a point. */
+  private rub([x, y]: [number, number]) {
+    const list = this.player.ink.get(this.slideIndex) ?? [];
+    const near = (k: InkStroke) => k.pts.some((p, i) => {
+      const q = k.pts[i + 1] ?? p;
+      const dx = q[0] - p[0], dy = q[1] - p[1];
+      const t = Math.max(0, Math.min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(p[0] + t * dx - x, p[1] + t * dy - y) < k.width / 2 + 10;
+    });
+    const left = list.filter((k) => !near(k));
+    if (left.length === list.length) return;
+    this.player.ink.set(this.slideIndex, left);
+    this.inkChanged();
+  }
+
+  private undoInk(all = false) {
+    const list = this.player.ink.get(this.slideIndex) ?? [];
+    this.player.ink.set(this.slideIndex, all ? [] : list.slice(0, -1));
+    this.inkChanged();
+  }
+
+  private inkQueued = false;
+  private inkChanged() {
+    if (this.inkQueued) return;
+    this.inkQueued = true;
+    requestAnimationFrame(() => {
+      this.inkQueued = false;
+      if (active !== this) return;
+      this.player.drawInk();
+      if (this.audience) window.api.sendShow({ type: "ink", slide: this.slideIndex, strokes: this.player.ink.get(this.slideIndex) ?? [] });
+    });
+  }
+
+  private setZoom(k: number, x: number, y: number) {
+    this.player.setZoom(k, x, y);
+    if (this.audience) window.api.sendShow({ type: "zoom", ...this.player.zoom });
+  }
+
+  setTool(tool: Tool) {
+    this.tool = this.tool === tool ? "none" : tool;
+    if (this.player.zoom.k > 1 && (tool === "zoom" || this.tool === "none")) this.setZoom(1, 0.5, 0.5);
+    this.root.classList.toggle("laser-on", this.tool === "laser");
+    // The phone app leaves the pointer alone while one of these is in use.
+    this.root.classList.toggle("tool-on", this.tool !== "none" && this.tool !== "laser");
+    this.root.dataset.tool = this.tool;
+    if (this.tool !== "laser") {
+      this.player.pointer(0, 0, false);
+      if (this.audience) window.api.sendShow({ type: "pointer", x: 0, y: 0, visible: false });
+    }
+    this.updateTools();
+  }
+
+  private updateTools() {
+    for (const [t, b] of this.toolButtons) {
+      b.classList.toggle("on", this.tool === t);
+      b.setAttribute("aria-pressed", String(this.tool === t));
+    }
+    const kind = this.tool === "pen" || this.tool === "highlighter" ? this.tool : null;
+    for (const row of this.colorRows) {
+      row.replaceChildren(...(kind ? (kind === "pen" ? INK_COLORS : HIGHLIGHTS).map((c) =>
+        h("button", { class: `ink-color${this.colors[kind] === c ? " on" : ""}`, style: `background:${c}`, title: "Colour", "aria-label": `Colour ${c}`, onclick: (e: Event) => { e.stopPropagation(); this.colors[kind] = c; this.updateTools(); } })) : []));
+    }
+  }
+
+  /** Marks a button as the switch for a tool. */
+  toolButton(tool: Tool, b: HTMLElement) {
+    this.toolButtons.push([tool, b]);
+    return b;
+  }
+
+  /** The colours to draw with, shown while the pen or highlighter is on. */
+  colorRow() {
+    const row = h("div", { class: "ink-colors" });
+    this.colorRows.push(row);
+    return row;
+  }
+
   private buildToolbar() {
     const btn = (name: string, title: string, fn: () => void) => h("button", { class: "show-tb-btn", title, "aria-label": title, onclick: (e: Event) => { e.stopPropagation(); fn(); } }, icon(name, 18));
+    const tool = (t: Tool, name: string, title: string) => this.toolButton(t, btn(name, title, () => this.setTool(t)));
     this.hint.append(
       btn("ChevronLeft", "Previous (Left arrow)", () => this.prev()),
       btn("ChevronRight", "Next (Right arrow or Space)", () => this.next()),
-      btn("Pointer", "Laser pointer (L)", () => this.toggleLaser()),
+      tool("laser", "Pointer", "Laser pointer (L)"),
+      tool("pen", "Pen", "Pen (Ctrl+P)"),
+      tool("highlighter", "Highlighter", "Highlighter (Ctrl+I)"),
+      tool("eraser", "Eraser", "Eraser (Ctrl+E)"),
+      tool("zoom", "ZoomIn", "Zoom in (Z)"),
       btn("Square", "Black screen (B)", () => this.setScreen(this.screen === "black" ? "normal" : "black")),
       btn("LayoutGrid", "See all slides (G)", () => this.grid()),
       btn("X", "End show (Esc)", () => this.stop()),
+      this.colorRow(),
     );
   }
 
@@ -414,6 +695,18 @@ class Show {
       ev.preventDefault();
       ev.stopPropagation();
     };
+    if (ev.ctrlKey || ev.metaKey) {
+      const does: Record<string, () => void> = {
+        p: () => this.setTool("pen"), i: () => this.setTool("highlighter"), e: () => this.setTool("eraser"), l: () => this.setTool("laser"),
+        a: () => this.tool !== "none" && this.setTool(this.tool), z: () => this.undoInk(),
+      };
+      const fn = does[k.toLowerCase()];
+      if (fn) {
+        stop();
+        return fn();
+      }
+      if (k !== "Home" && k !== "End") return;
+    }
     if (/^\d$/.test(k)) {
       this.typed += k;
       return stop();
@@ -442,10 +735,13 @@ class Show {
       case "Escape": case "-":
         stop();
         if (this.screen !== "normal") return this.setScreen("normal");
+        if (this.tool !== "none") return this.setTool(this.tool);
         return this.stop();
       case "b": case "B": case ".": stop(); return this.setScreen(this.screen === "black" ? "normal" : "black");
       case "w": case "W": case ",": stop(); return this.setScreen(this.screen === "white" ? "normal" : "white");
-      case "l": case "L": stop(); return this.toggleLaser();
+      case "l": case "L": stop(); return this.setTool("laser");
+      case "z": case "Z": stop(); return this.setTool("zoom");
+      case "e": case "E": stop(); return this.undoInk(true);
       case "g": case "G": stop(); return this.grid();
       case "F5": stop(); return;
     }
@@ -455,15 +751,6 @@ class Show {
     this.screen = mode;
     this.player.setScreen(mode);
     if (this.audience) window.api.sendShow({ type: "screen", mode });
-  }
-
-  toggleLaser() {
-    this.laser = !this.laser;
-    this.root.classList.toggle("laser-on", this.laser);
-    if (!this.laser) {
-      this.player.pointer(0, 0, false);
-      if (this.audience) window.api.sendShow({ type: "pointer", x: 0, y: 0, visible: false });
-    }
   }
 
   private async show(how: "transition" | "step" | "none") {
@@ -599,6 +886,7 @@ class Show {
     if (active !== this) return;
     active = null;
     clearTimeout(this.timer);
+    const ink = [...(this.player?.ink ?? [])].filter(([, k]) => k.length);
     this.player?.destroy();
     this.presenterUi?.destroy();
     for (const off of this.offs) off();
@@ -611,6 +899,11 @@ class Show {
     }
     // Back in the editor, on the slide the show ended on.
     if (!this.ended) ops.goToSlide(this.slideIndex);
+    if (ink.length && (await confirmBox("Keep your drawings?", "You drew on the slides during the show. Keep the drawings on the slides?", "Keep"))) {
+      ops.tx("Keep Drawings", () => {
+        for (const [i, strokes] of ink) S.pres.slides[i]?.els.push(...inkShapes(strokes));
+      }, { structure: true });
+    }
     if (this.rehearse) {
       if (!this.ended) this.recordTime();
       const total = this.rehearse.reduce((a, b) => a + b, 0);
@@ -627,6 +920,18 @@ class Show {
       }
     }
   }
+}
+
+/** Turns what was drawn on a slide into shapes, grouped so they move together. */
+function inkShapes(strokes: InkStroke[]): ShapeEl[] {
+  const group = strokes.length > 1 ? [newId("g")] : undefined;
+  return strokes.map((k) => {
+    const xs = k.pts.map((p) => p[0]), ys = k.pts.map((p) => p[1]);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    const w = Math.max(1, Math.max(...xs) - x), hh = Math.max(1, Math.max(...ys) - y);
+    const geom: Geometry = { w, h: hh, d: inkPath(k.pts, x, y) };
+    return { id: newId(), type: "shape", shape: "rect", x, y, w, h: hh, geom, fill: null, line: { color: k.color, width: k.width / PT, ...(k.see ? { alpha: 0.5 } : {}) }, name: k.see ? "Highlight" : "Drawing", ...(group ? { group } : {}) };
+  });
 }
 
 function fmt(sec: number) {
@@ -681,7 +986,12 @@ class Presenter {
         this.posEl,
         btn("ChevronRight", "Next", () => show.next()),
         h("span", { class: "pv-spacer" }),
-        btn("Pointer", "Laser", () => show.toggleLaser()),
+        show.colorRow(),
+        show.toolButton("laser", btn("Pointer", "Laser", () => show.setTool("laser"))),
+        show.toolButton("pen", btn("Pen", "Pen", () => show.setTool("pen"))),
+        show.toolButton("highlighter", btn("Highlighter", "Highlighter", () => show.setTool("highlighter"))),
+        show.toolButton("eraser", btn("Eraser", "Eraser", () => show.setTool("eraser"))),
+        show.toolButton("zoom", btn("ZoomIn", "Zoom in", () => show.setTool("zoom"))),
         btn("Square", "Black screen", () => show.setScreen(show.screen === "black" ? "normal" : "black")),
         btn("X", "End show", () => show.stop())),
     );
@@ -746,7 +1056,7 @@ export async function startShow(start = 0, opts: ShowOpts = {}) {
   // Without a second screen, presenter view only shows when asked for directly (Alt+F5).
   let usePresenter = !!opts.presenter;
   if (!usePresenter && presenter) usePresenter = await hasSecondScreen();
-  const pres = JSON.parse(JSON.stringify(S.pres)) as Presentation;
+  const pres = clone(S.pres);
   active = new Show(pres, Math.max(0, Math.min(start, pres.slides.length - 1)), { ...opts, presenter: usePresenter });
   await active.begin();
 }
@@ -790,8 +1100,8 @@ async function preview(fn: (p: Player) => Promise<void>) {
   const r = frame.getBoundingClientRect();
   Object.assign(box.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
   document.body.append(box);
-  const pres = JSON.parse(JSON.stringify(S.pres)) as Presentation;
-  const p = new Player(box, pres);
+  const pres = clone(S.pres);
+  const p = new Player(box, pres, "none");
   // Any click, key press or slide change ends the preview at once.
   const slideId = S.pres.slides[S.cur]?.id;
   let stop: () => void = () => {};
@@ -840,6 +1150,16 @@ export function runAudience() {
       case "pointer":
         player?.pointer(m.x, m.y, m.visible);
         break;
+      case "ink":
+        player?.ink.set(m.slide, m.strokes);
+        if (player?.slideIndex === m.slide) player.drawInk();
+        break;
+      case "zoom":
+        player?.setZoom(m.k, m.x, m.y);
+        break;
+      case "media":
+        player?.playMedia(m.id, m.play, m.time);
+        break;
       case "end":
         window.close();
         break;
@@ -853,7 +1173,17 @@ export function runAudience() {
     else return;
     ev.preventDefault();
   });
-  root.addEventListener("click", () => nav(1));
+  root.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    const a = t.closest("a");
+    if (a) e.preventDefault();
+    const link = a?.getAttribute("href") ?? t.closest<HTMLElement>("[data-link]")?.dataset.link;
+    if (link) return window.api.sendShow({ type: "link", to: link });
+    const id = t.closest(".media-live")?.closest<HTMLElement>("[data-id]")?.dataset.id;
+    const did = id ? player?.playMedia(id) : null;
+    if (id && did) return window.api.sendShow({ type: "media", id, ...did });
+    nav(1);
+  });
   root.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     nav(-1);

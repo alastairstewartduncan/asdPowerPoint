@@ -1,12 +1,16 @@
 // Shared application state for the renderer.
 import type { AppSettings, SaveFormat } from "../shared/types";
-import { SIZE_16_9, type Presentation, type ShapeKind, type Slide } from "./model";
+import { SIZE_16_9, type AnimSlot, type Presentation, type ShapeKind, type Slide } from "./model";
 import { THEMES } from "./themes";
 
 export interface CurrentFile {
   path: string | null;
   name: string;
   format: SaveFormat;
+  /** Made by another program and not saved here yet: AutoSave leaves it alone until the user saves. */
+  foreign?: boolean;
+  /** What the file has that this app can't keep. Saving over it asks first. */
+  losing?: string[];
 }
 
 export type ViewMode = "normal" | "sorter" | "outline";
@@ -26,6 +30,8 @@ export const S = {
   editing: null as string | null,
   /** Drawing a new text box or shape with the mouse. */
   insert: null as null | { kind: "text" } | { kind: "shape"; shape: ShapeKind },
+  /** The kind of animation last worked on (entrance, emphasis or exit). */
+  animSlot: "anim" as AnimSlot,
   view: "normal" as ViewMode,
   /** Zoom of the editing canvas; null fits the slide to the window. */
   zoom: null as number | null,

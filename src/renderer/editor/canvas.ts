@@ -1,5 +1,5 @@
 // The slide being edited: selection, moving, resizing, rotating, drawing new shapes and smart guides.
-import { clone, hasText, isLine, newId, type El, type Slide, type TableEl } from "../model";
+import { clone, freshIds, hasText, isLine, outerGroup, stackUnits, withGroups, type El, type Slide, type TableEl } from "../model";
 import { S, curSlide } from "../state";
 import { renderEl, renderSlide } from "../render";
 import * as ops from "../ops";
@@ -143,12 +143,28 @@ const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
 type Handle = (typeof HANDLES)[number];
 const HANDLE_DIR: Record<Handle, [number, number]> = { nw: [-1, -1], n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0] };
 
+/** What a click on an object selects: its whole group, or just that object when already working inside the group. */
+function pick(id: string): string[] {
+  const slide = curSlide();
+  const whole = withGroups(slide, [id]);
+  const inside = whole.length > 1 && S.sel.length > 0 && S.sel.length < whole.length && S.sel.every((x) => whole.includes(x));
+  return inside ? [id] : whole;
+}
+
+/** The one group that is selected as a whole, if that's what the selection is. */
+function selectedGroup(): string | undefined {
+  if (S.sel.length < 2) return undefined;
+  const g = outerGroup(elById(S.sel[0])!);
+  return g && curSlide().els.every((e) => (outerGroup(e) === g) === S.sel.includes(e.id)) ? g : undefined;
+}
+
 export function drawSelection(override?: Map<string, El>) {
   if (!layer) return;
   layer.innerHTML = "";
   const z = S.zoomNow;
   const els = S.sel.map((id) => override?.get(id) ?? elById(id)).filter(Boolean) as El[];
-  for (const el of els) {
+  const grouped = els.length > 1 && !!selectedGroup();
+  for (const el of grouped ? [] : els) {
     if (isLine(el)) {
       const [p1, p2] = lineEnds(el);
       const len = Math.hypot(p2.x - p1.x, p2.y - p1.y) * z;
@@ -168,6 +184,15 @@ export function drawSelection(override?: Map<string, El>) {
       for (const hd of HANDLES) box.append(h("div", { class: `handle h-${hd}`, "data-handle": hd }));
       box.append(h("div", { class: "rot-stem" }), h("div", { class: "handle rot", "data-handle": "rot", title: "Rotate" }));
     }
+    layer.append(box);
+  }
+  // Several objects (or a group) get one frame to resize and turn them together.
+  if (els.length > 1 && !(drag?.kind === "rotate" && drag.moved)) {
+    const b = ops.bounds(els);
+    const w = (b.x2 - b.x1) * z, hgt = (b.y2 - b.y1) * z;
+    const box = h("div", { class: `sel-box multi${w < 90 ? " narrow" : ""}${hgt < 90 ? " short" : ""}`, style: `left:${b.x1 * z}px;top:${b.y1 * z}px;width:${w}px;height:${hgt}px` });
+    for (const hd of HANDLES) box.append(h("div", { class: `handle h-${hd}`, "data-handle": hd }));
+    box.append(h("div", { class: "rot-stem" }), h("div", { class: "handle rot", "data-handle": "rot", title: "Rotate" }));
     layer.append(box);
   }
   // Show a dashed outline around empty placeholders and text boxes so they can be found.
@@ -193,6 +218,8 @@ interface Drag {
   handle?: Handle;
   end?: 1 | 2;
   wasSelected?: boolean;
+  /** Clicked in a group that was already selected: a click without a drag picks out the object. */
+  inGroup?: boolean;
   clickTarget?: string;
   client?: { x: number; y: number };
   copy?: boolean;
@@ -255,12 +282,14 @@ function onPointerDown(e: PointerEvent) {
   if (id) {
     e.preventDefault();
     const wasSelected = S.sel.includes(id);
+    const inGroup = wasSelected && !!selectedGroup();
     if (e.shiftKey || e.ctrlKey) {
-      if (wasSelected && (e.shiftKey || !e.ctrlKey)) S.sel = S.sel.filter((x) => x !== id);
-      else if (!wasSelected) S.sel = [...S.sel, id];
-    } else if (!wasSelected) S.sel = [id];
+      const ids = withGroups(curSlide(), [id]);
+      if (wasSelected && (e.shiftKey || !e.ctrlKey)) S.sel = S.sel.filter((x) => !ids.includes(x));
+      else if (!wasSelected) S.sel = [...new Set([...S.sel, ...ids])];
+    } else if (!wasSelected) S.sel = pick(id);
     S.refresh();
-    drag = { kind: "move", start: p, moved: false, orig: snapshotSel(), wasSelected: wasSelected && S.sel.length === 1, clickTarget: id, client: { x: e.clientX, y: e.clientY }, cell: t.closest("td") };
+    drag = { kind: "move", start: p, moved: false, orig: snapshotSel(), wasSelected: wasSelected && S.sel.length === 1, inGroup, clickTarget: id, client: { x: e.clientX, y: e.clientY }, cell: t.closest("td") };
     frame.setPointerCapture(e.pointerId);
     return;
   }
@@ -298,6 +327,11 @@ function frameListeners() {
     if (d.kind === "draw") return finishDraw(d, p, e);
     if (d.kind === "pan") return finishPan(d, e);
     if (!d.moved) {
+      if (d.inGroup && !e.shiftKey && !e.ctrlKey) {
+        S.sel = [d.clickTarget!];
+        S.refresh();
+        return;
+      }
       if (d.kind === "move" && d.wasSelected && d.clickTarget && !e.shiftKey && !e.ctrlKey) {
         const el = elById(d.clickTarget);
         if (el && hasText(el)) text.startEdit(el.id, { x: e.clientX, y: e.clientY });
@@ -344,7 +378,7 @@ function finishPan(d: Drag, e: PointerEvent) {
   if (S.editing) text.commitEdit();
   scroller.focus({ preventScroll: true });
   const el = d.clickTarget ? elById(d.clickTarget) : undefined;
-  S.sel = el ? [el.id] : [];
+  S.sel = el ? pick(el.id) : [];
   S.refresh();
   // An empty "Tap to add title" box is there to be typed in.
   if (el?.ph && el.type === "text" && !el.text.paras.some((p) => p.runs.some((r) => r.text))) text.startEdit(el.id);
@@ -479,6 +513,7 @@ function doMove(p: { x: number; y: number }, e: PointerEvent) {
 
 function doResize(p: { x: number; y: number }, e: PointerEvent) {
   const d = drag!;
+  if (d.orig.size > 1) return resizeMany(p, e);
   const [id, o] = [...d.orig.entries()][0];
   const [sx, sy] = HANDLE_DIR[d.handle!];
   const rot = ((o.rot ?? 0) * Math.PI) / 180;
@@ -520,6 +555,26 @@ function doResize(p: { x: number; y: number }, e: PointerEvent) {
   showGuides(guidesX, guidesY);
 }
 
+/** Resizes everything selected as if it were one object. */
+function resizeMany(p: { x: number; y: number }, e: PointerEvent) {
+  const d = drag!;
+  const [sx, sy] = HANDLE_DIR[d.handle!];
+  const b = ops.bounds([...d.orig.values()]);
+  const w = Math.max(1, b.x2 - b.x1), hh = Math.max(1, b.y2 - b.y1);
+  let kx = sx ? Math.max(4, w + sx * (p.x - d.start.x)) / w : 1;
+  let ky = sy ? Math.max(4, hh + sy * (p.y - d.start.y)) / hh : 1;
+  // Corners keep the proportions, so pictures and text boxes don't get stretched. Shift frees them.
+  if (sx && sy && !e.shiftKey) kx = ky = Math.max(kx, ky);
+  const ax = sx < 0 ? b.x2 : b.x1, ay = sy < 0 ? b.y2 : b.y1;
+  const m = new Map<string, El>();
+  for (const [id, o] of d.orig) {
+    const n: El = { ...o, x: Math.round(ax + (o.x - ax) * kx), y: Math.round(ay + (o.y - ay) * ky), w: Math.round(o.w * kx), h: Math.round(o.h * ky) };
+    if (n.type === "table") scaleTable(n, o as TableEl);
+    m.set(id, n);
+  }
+  applyLive(m);
+}
+
 function scaleTable(n: TableEl, o: TableEl) {
   const total = o.colW.reduce((a, b) => a + b, 0) || 1;
   n.colW = o.colW.map((c) => (c / total) * n.w);
@@ -528,12 +583,15 @@ function scaleTable(n: TableEl, o: TableEl) {
 function doRotate(p: { x: number; y: number }, e: PointerEvent) {
   const d = drag!;
   const [id, o] = [...d.orig.entries()][0];
-  const c = { x: o.x + o.w / 2, y: o.y + o.h / 2 };
+  const many = d.orig.size > 1;
+  const b = ops.bounds([...d.orig.values()]);
+  const c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
   let deg = (Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI + 90;
   deg = ((deg % 360) + 360) % 360;
   if (e.shiftKey) deg = Math.round(deg / 15) * 15;
   else for (const s of [0, 90, 180, 270, 360]) if (Math.abs(deg - s) < 3) deg = s % 360;
-  applyLive(new Map([[id, { ...o, rot: Math.round(deg) % 360 || undefined }]]));
+  if (many) applyLive(new Map([...d.orig].map(([k, v]) => [k, { ...v, ...ops.turned(v, c, Math.round(deg)) }])));
+  else applyLive(new Map([[id, { ...o, rot: Math.round(deg) % 360 || undefined }]]));
 }
 
 function doEnd(p: { x: number; y: number }, e: PointerEvent) {
@@ -576,7 +634,8 @@ function doMarquee(p: { x: number; y: number }) {
     layer.append(m);
   }
   Object.assign(m.style, { left: `${x1 * z}px`, top: `${y1 * z}px`, width: `${(x2 - x1) * z}px`, height: `${(y2 - y1) * z}px` });
-  S.sel = curSlide().els.filter((e) => e.x >= x1 && e.y >= y1 && e.x + e.w <= x2 && e.y + e.h <= y2).map((e) => e.id);
+  const inside = (e: El) => e.x >= x1 && e.y >= y1 && e.x + e.w <= x2 && e.y + e.h <= y2;
+  S.sel = stackUnits(curSlide().els).filter((u) => u.every(inside)).flat().map((e) => e.id);
   drawSelection();
   layer.append(m);
 }
@@ -643,13 +702,13 @@ function commitDrag(d: Drag, _p: { x: number; y: number }, _e: PointerEvent) {
   const label = d.kind === "move" ? (d.copy ? "Duplicate" : "Move") : d.kind === "rotate" ? "Rotate" : "Resize";
   if (d.kind === "move" && d.copy) {
     // Ctrl+drag leaves the originals and drops copies.
-    ops.addEls([...m.values()].map((el) => {
+    const copies = freshIds([...m.values()].map((el) => {
       const c = clone(el);
-      c.id = newId();
       delete c.ph;
-      if (c.type === "text" || c.type === "shape") (c as { text?: unknown }).text = clone((elById(el.id) as { text?: unknown })?.text);
       return c;
     }));
+    ops.renumberAnims(copies);
+    ops.addEls(copies);
     return;
   }
   ops.tx(label, () => {
@@ -695,7 +754,7 @@ function onContextMenu(e: MouseEvent) {
   drag = null;
   const id = t.closest<HTMLElement>(".slide .el[data-id]")?.dataset.id;
   if (id && !S.sel.includes(id)) {
-    S.sel = [id];
+    S.sel = pick(id);
     S.refresh();
   }
   canvasHooks.contextMenu(e, id ? elById(id) ?? null : null);

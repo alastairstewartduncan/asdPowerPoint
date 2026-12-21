@@ -73,14 +73,26 @@ export async function openPresentation(path?: string) {
   try {
     const f = await window.api.openFile(path);
     if (!f) return;
-    const { pres } = await readPptx(b64ToBytes(f.data));
-    // Templates and shows open as new presentations so the original isn't overwritten by accident.
-    const asCopy = /\.(potx|ppsx)$/i.test(f.name);
-    loadPresentation(pres, asCopy ? { path: null, name: f.name.replace(/\.[^.]+$/, ""), format: "pptx" } : { path: f.path, name: f.name, format: "pptx" });
+    const { pres, imported, lost } = await readPptx(b64ToBytes(f.data));
+    // Templates and shows open as new presentations so the original isn't overwritten by accident,
+    // and so do files with macros, which can't be saved from here.
+    const asCopy = /\.(potx|ppsx|pptm)$/i.test(f.name);
+    loadPresentation(pres, asCopy ? { path: null, name: f.name.replace(/\.[^.]+$/, ""), format: "pptx" }
+      : { path: f.path, name: f.name, format: "pptx", ...(imported ? { foreign: true } : {}), ...(lost.length ? { losing: lost } : {}) });
     window.api.addRecent(f.path);
+    if (lost.length) {
+      alertBox("Some things in this file can't be kept", h("div", {},
+        h("p", {}, "You can work on the presentation, but these would change or go if you saved it here:"),
+        lostList(lost),
+        h("p", {}, asCopy ? "It has been opened as a new presentation, so the original stays as it is." : "The original file won't be touched unless you choose to replace it.")));
+    }
   } catch (err) {
     alertBox("Couldn't open the file", cleanError(err));
   }
+}
+
+function lostList(lost: string[]) {
+  return h("ul", { class: "lost-list" }, ...lost.map((x) => h("li", {}, x)));
 }
 
 export function cleanError(err: unknown) {
@@ -97,10 +109,23 @@ export async function serialise(format: SaveFormat, pres: Presentation = S.pres)
 export async function savePresentation(saveAs = false, format?: SaveFormat): Promise<boolean> {
   if (S.editing) text.commitEdit();
   const target = format ?? "pptx";
-  const askPath = saveAs || !S.file.path || target !== S.file.format;
+  let askPath = saveAs || !S.file.path || target !== S.file.format;
+  let suggestedName = S.file.name;
+  if (!askPath && S.file.losing?.length) {
+    const d = openDialog("Keep the original file?", [
+      h("p", {}, `${S.file.name} has things that this app can't save:`), lostList(S.file.losing),
+      h("p", {}, "Save a copy to keep the original as it is."),
+    ], [{ label: "Cancel", value: "cancel" }, { label: "Replace the original", value: "replace" }, { label: "Save a copy", value: "copy", primary: true }], { width: 480 });
+    const v = await d.result;
+    if (v !== "copy" && v !== "replace") return false;
+    if (v === "copy") {
+      askPath = true;
+      suggestedName = S.file.name.replace(/(\.[^.]+)?$/, " (copy)$1");
+    }
+  }
   try {
     const { data, encoding } = await serialise(target);
-    const res = await window.api.saveFile({ path: askPath ? null : S.file.path, suggestedName: S.file.name, format: target, data, encoding });
+    const res = await window.api.saveFile({ path: askPath ? null : S.file.path, suggestedName, format: target, data, encoding });
     if (!res) return false;
     S.file = { path: res.path, name: res.name, format: res.format };
     markDirty(false);
@@ -324,18 +349,28 @@ export function restoreSnapshot(json: string, asCopy = false) {
   markDirty(true);
 }
 
+/** How much of the presentation is video and sound. */
+function mediaSize(): number {
+  return S.pres.slides.reduce((n, s) => n + s.els.reduce((m, e) => m + (e.type === "media" ? e.src.length : 0), 0), 0);
+}
+
 let recoveryTimer: number | undefined;
 let autosaveTimer: number | undefined;
+
+/** Files from other programs are left alone until the user saves them. */
+export function canAutosave() {
+  return S.settings.autosave && !!S.file.path && S.file.format === "pptx" && !S.file.foreign && !S.file.losing;
+}
 
 export function scheduleBackgroundSaves() {
   clearTimeout(recoveryTimer);
   recoveryTimer = window.setTimeout(() => {
     if (S.dirty) window.api.writeRecovery(snapshot());
-  }, 3000);
+  }, mediaSize() > 20e6 ? 20000 : 3000); // writing long videos out after every change would be slow
   clearTimeout(autosaveTimer);
-  if (S.settings.autosave && S.file.path && S.file.format === "pptx") {
+  if (canAutosave()) {
     autosaveTimer = window.setTimeout(async () => {
-      if (!S.dirty || !S.file.path || S.editing) return;
+      if (!S.dirty || !canAutosave() || S.editing) return;
       const el = document.getElementById("autosave-state");
       try {
         const { data, encoding } = await serialise("pptx");

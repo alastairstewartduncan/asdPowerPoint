@@ -1,5 +1,5 @@
 // Shape outlines as SVG paths. The names match PowerPoint's preset shapes so they save as real shapes.
-import type { ShapeKind } from "./model";
+import type { Geometry, ShapeEl, ShapeKind } from "./model";
 
 export interface ShapeInfo {
   kind: ShapeKind;
@@ -82,11 +82,11 @@ function roundRect(w: number, h: number, r: number, corners = [1, 1, 1, 1]): str
 }
 
 /** The outline of a shape filling a w × h box. Lines are handled separately. */
-export function shapePath(kind: ShapeKind, w: number, h: number): string {
+export function shapePath(kind: ShapeKind, w: number, h: number, radius?: number): string {
   const m = Math.min(w, h);
   switch (kind) {
     case "rect": return poly([[0, 0], [w, 0], [w, h], [0, h]]);
-    case "roundRect": return roundRect(w, h, m * 0.16667);
+    case "roundRect": return roundRect(w, h, m * Math.min(0.5, radius ?? 0.16667));
     case "round2SameRect": return roundRect(w, h, m * 0.16667, [1, 1, 0, 0]);
     case "snip1Rect": { const s = m * 0.16667; return poly([[0, 0], [w - s, 0], [w, s], [w, h], [0, h]]); }
     case "frame": { const t = m * 0.125; return poly([[0, 0], [w, 0], [w, h], [0, h]]) + " " + poly([[t, t], [t, h - t], [w - t, h - t], [w - t, t]]); }
@@ -136,6 +136,26 @@ export function shapePath(kind: ShapeKind, w: number, h: number): string {
       return `M${f(w * 0.22)} ${f(h * 0.78)} A${f(w / 2)} ${f(h * 0.4)} 0 1 1 ${f(w * 0.38)} ${f(h * 0.82)} L${f(w * 0.15)} ${f(h * 1.05)} Z`;
     default: return poly([[0, 0], [w, 0], [w, h], [0, h]]);
   }
+}
+
+/** Stretches a freeform path to a w × h box. Its commands are all absolute, so numbers alternate x and y. */
+export function geomPath(g: Geometry, w: number, h: number): string {
+  const sx = w / (g.w || 1), sy = h / (g.h || 1);
+  let y = false;
+  return g.d.replace(/[A-Z]|-?[\d.]+(?:e-?\d+)?/g, (t) => {
+    if (/[A-Z]/.test(t)) {
+      y = false;
+      return t;
+    }
+    const v = f(+t * (y ? sy : sx));
+    y = !y;
+    return String(v);
+  });
+}
+
+/** The outline of a shape object at a given size. */
+export function outlineOf(el: ShapeEl, w: number, h: number): string {
+  return el.geom ? geomPath(el.geom, w, h) : shapePath(el.shape, w, h, el.radius);
 }
 
 /** Where text goes inside a shape (fractions of the box). */

@@ -1,5 +1,5 @@
 // The slides pane (thumbnails down the left), the slide sorter, the outline view and the notes pane.
-import { textOf, type Para, type Slide, type TextEl } from "../model";
+import { isAnimated, textOf, type Para, type Slide, type TextEl } from "../model";
 import { scaledSlide } from "../render";
 import { S } from "../state";
 import * as ops from "../ops";
@@ -119,7 +119,7 @@ function makeDraggable(tile: HTMLElement, i: number, list: HTMLElement, vertical
 function badges(s: Slide): HTMLElement {
   const b = h("div", { class: "thumb-badges" });
   if (s.transition && s.transition.type !== "none") b.append(h("span", { title: "Has a transition" }, icon("Sparkle", 11)));
-  if (s.els.some((e) => e.anim)) b.append(h("span", { title: "Has animations" }, icon("Star", 11)));
+  if (s.els.some(isAnimated)) b.append(h("span", { title: "Has animations" }, icon("Star", 11)));
   if (s.notes) b.append(h("span", { title: "Has speaker notes" }, icon("StickyNote", 11)));
   return b;
 }

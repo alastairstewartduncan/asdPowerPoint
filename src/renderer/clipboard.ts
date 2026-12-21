@@ -1,5 +1,5 @@
 // Copy, cut and paste of objects and slides, and pasting pictures and text from other apps.
-import { clone, hasText, newId, textOf, type El, type Slide, type TextEl } from "./model";
+import { clone, freshIds, hasText, newId, textOf, type El, type Slide, type TextEl } from "./model";
 import { S, curSlide } from "./state";
 import * as ops from "./ops";
 import * as text from "./editor/text";
@@ -76,7 +76,7 @@ function pasteClip(c: Clip) {
     const copies = c.slides!.map((s) => {
       const x = clone(s);
       x.id = newId("s");
-      x.els.forEach((e) => (e.id = newId()));
+      freshIds(x.els);
       return x;
     });
     ops.tx("Paste Slides", () => {
@@ -91,17 +91,15 @@ function pasteClip(c: Clip) {
   // Pasting on the same slide offsets the copy so it doesn't hide the original.
   const sameSlide = c.els!.some((e) => curSlide().els.some((x) => x.id === e.id));
   const off = sameSlide ? 20 * c.pastes : 0;
-  const els = c.els!.map((e) => {
-    const x = clone(e);
-    x.id = newId();
+  const els = freshIds(c.els!.map(clone)).map((x) => {
     x.x += off;
     x.y += off;
     if (sameSlide) delete x.ph;
     // A placeholder pasted onto a slide that already has one of its kind becomes a plain box.
     if (x.ph && curSlide().els.some((y) => y.ph === x.ph)) delete x.ph;
-    if (x.anim) x.anim = { ...x.anim, order: ops.nextAnimOrder() };
     return x;
   });
+  ops.renumberAnims(els);
   ops.addEls(els);
 }
 

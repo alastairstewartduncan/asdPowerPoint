@@ -134,11 +134,24 @@ export type AiEvent =
 export type MenuCommand = "saveAndClose";
 
 /** Messages from the presenter window to the audience window during a slide show. */
+/** A line drawn on a slide during a show, in slide pixels. */
+export interface InkStroke {
+  color: string;
+  width: number;
+  pts: [number, number][];
+  /** A highlighter: what's underneath shows through. */
+  see?: boolean;
+}
+
 export type ShowMessage =
   | { type: "load"; deck: string; slide: number; step: number }
   | { type: "goto"; slide: number; step: number }
   | { type: "screen"; mode: "normal" | "black" | "white" }
   | { type: "pointer"; x: number; y: number; visible: boolean }
+  | { type: "ink"; slide: number; strokes: InkStroke[] }
+  | { type: "zoom"; k: number; x: number; y: number }
+  | { type: "media"; id: string; play: boolean; time: number }
+  | { type: "link"; to: string }
   | { type: "nav"; dir: 1 | -1 }
   | { type: "end" };
 

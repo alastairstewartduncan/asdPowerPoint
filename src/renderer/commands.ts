@@ -65,7 +65,7 @@ function formatPainter() {
   const el = ops.selEls()[0];
   if (!el) return toast("Select something whose formatting you want to copy.");
   const st = textStyle();
-  painter = { run: { b: st.b, i: st.i, u: st.u, s: st.s, color: st.color, size: st.size, font: st.font }, el: JSON.parse(JSON.stringify({ ...el, src: undefined })) };
+  painter = { run: { b: st.b, i: st.i, u: st.u, s: st.s, color: st.color, size: st.size, font: st.font }, el: JSON.parse(JSON.stringify({ ...el, src: undefined, poster: undefined })) };
   toast(`Format Painter: ${onPhone() ? "tap" : "click"} the object to format.`);
   const once = (ev: PointerEvent) => {
     if (!(ev.target as HTMLElement).closest(".slide-frame")) return;
@@ -191,6 +191,8 @@ const C: Command[] = [
   // Insert
   { id: "ins.textbox", label: "Text box", icon: "TextCursorInput", group: "Insert", run: () => ins.startInsert({ kind: "text" }), active: () => S.insert?.kind === "text" },
   { id: "ins.picture", label: "Pictures…", icon: "Image", group: "Insert", run: () => ins.insertPicture() },
+  { id: "ins.video", label: "Video…", icon: "Film", group: "Insert", run: () => ins.insertMedia("video") },
+  { id: "ins.audio", label: "Audio…", icon: "Volume2", group: "Insert", run: () => ins.insertMedia("audio") },
   { id: "ins.table", label: "Table…", icon: "Table", group: "Insert", run: (a) => ins.tableMenu(a) },
   { id: "ins.chart", label: "Chart…", icon: "ChartColumn", group: "Insert", run: () => ins.insertChartDialog() },
   { id: "ins.shapes", label: "Shapes", icon: "Shapes", group: "Insert", run: (a) => ins.shapesMenu(a) },
@@ -202,6 +204,8 @@ const C: Command[] = [
   { id: "ins.wordart", label: "WordArt", icon: "Type", group: "Insert", run: () => ins.insertWordArt() },
 
   // Arrange
+  { id: "arr.group", label: "Group", icon: "Group", group: "Arrange", shortcut: "Ctrl+G", run: () => ops.group(), enabled: () => ops.canGroup() },
+  { id: "arr.ungroup", label: "Ungroup", icon: "Ungroup", group: "Arrange", shortcut: "Ctrl+Shift+G", run: () => ops.ungroup(), enabled: () => ops.canUngroup() },
   { id: "arr.front", label: "Bring to front", icon: "BringToFront", group: "Arrange", shortcut: "Ctrl+Shift+]", run: () => ops.order("front"), enabled: hasSel },
   { id: "arr.back", label: "Send to back", icon: "SendToBack", group: "Arrange", shortcut: "Ctrl+Shift+[", run: () => ops.order("back"), enabled: hasSel },
   { id: "arr.forward", label: "Bring forward", icon: "ArrowUpFromLine", group: "Arrange", run: () => ops.order("forward"), enabled: hasSel },
@@ -221,7 +225,7 @@ const C: Command[] = [
 
   // Shape format
   { id: "shape.fill", label: "Shape fill", icon: "PaintBucket", group: "Shape Format", run: (a) => dlg.fillMenu(a), enabled: () => ops.selEls().some((e) => (e.type === "shape" && !isLine(e)) || e.type === "text") },
-  { id: "shape.outline", label: "Shape outline", icon: "PenLine", group: "Shape Format", run: (a) => dlg.outlineMenu(a), enabled: () => ops.selEls().some((e) => e.type !== "chart" && e.type !== "table") },
+  { id: "shape.outline", label: "Shape outline", icon: "PenLine", group: "Shape Format", run: (a) => dlg.outlineMenu(a), enabled: () => ops.selEls().some((e) => e.type !== "chart" && e.type !== "table" && e.type !== "media") },
   { id: "shape.styles", label: "Shape styles", icon: "Palette", group: "Shape Format", run: (a) => dlg.shapeStylesMenu(a), enabled: () => ops.selEls().some((e) => e.type === "shape" || e.type === "text") },
   { id: "shape.shadow", label: "Shadow", icon: "Layers2", group: "Shape Format", run: () => ops.update("Shadow", (e) => (e.shadow = !e.shadow || undefined)), active: () => !!ops.selEls()[0]?.shadow, enabled: hasSel },
   { id: "shape.change", label: "Change shape", icon: "Shapes", group: "Shape Format", run: (a) => ins.shapesMenu(a, true), enabled: () => ops.selEls().some((e) => e.type === "shape" && !isLine(e)) },
@@ -233,6 +237,12 @@ const C: Command[] = [
   { id: "pic.crop", label: "Crop…", icon: "Crop", group: "Picture Format", run: () => dlg.showCrop(), enabled: () => ops.selEls().some((e) => e.type === "image") },
   { id: "pic.change", label: "Change picture…", icon: "ImageUp", group: "Picture Format", run: () => ins.changePicture(), enabled: () => ops.selEls().some((e) => e.type === "image") },
   { id: "pic.background", label: "Use as slide background", icon: "Wallpaper", group: "Picture Format", run: () => ins.pictureToBackground(), enabled: () => ops.selEls().some((e) => e.type === "image") },
+
+  // Video and sound
+  { id: "media.autoplay", label: "Start automatically", icon: "Play", group: "Media", run: () => ops.update("Start automatically", (e) => { if (e.type === "media") e.autoplay = !e.autoplay || undefined; }), active: () => { const e = ops.selEls().find((x) => x.type === "media"); return e?.type === "media" && !!e.autoplay; }, enabled: () => ops.selEls().some((e) => e.type === "media") },
+  { id: "media.loop", label: "Loop until stopped", icon: "Repeat", group: "Media", run: () => ops.update("Loop until stopped", (e) => { if (e.type === "media") e.loop = !e.loop || undefined; }), active: () => { const e = ops.selEls().find((x) => x.type === "media"); return e?.type === "media" && !!e.loop; }, enabled: () => ops.selEls().some((e) => e.type === "media") },
+  { id: "media.muted", label: "Mute", icon: "VolumeX", group: "Media", run: () => ops.update("Mute", (e) => { if (e.type === "media") e.muted = !e.muted || undefined; }), active: () => { const e = ops.selEls().find((x) => x.type === "media"); return e?.type === "media" && !!e.muted; }, enabled: () => ops.selEls().some((e) => e.type === "media") },
+  { id: "media.poster", label: "Poster picture…", icon: "ImagePlay", group: "Media", run: () => ins.changePoster(), enabled: () => ops.selEls().some((e) => e.type === "media" && e.media === "video") },
 
   // Table
   { id: "tbl.header", label: "Header row", icon: "PanelTop", group: "Table", run: () => ops.update("Table Style", (e) => { if (e.type === "table") e.header = !e.header; }), active: () => { const e = ops.selEls()[0]; return e?.type === "table" && e.header; } },
@@ -265,6 +275,9 @@ const C: Command[] = [
   { id: "trans.applyAll", label: "Apply transition to all slides", icon: "CopyCheck", group: "Transitions", run: () => ops.setTransition(curSlide().transition, true) },
   { id: "trans.options", label: "Effect options", icon: "SlidersHorizontal", group: "Transitions", run: (a) => dlg.transitionOptionsMenu(a) },
   { id: "anim.preview", label: "Preview animations", icon: "Play", group: "Animations", run: () => import("./features/show").then((m) => m.previewAnimations()) },
+  { id: "anim.emphasis", label: "Emphasis animation", icon: "Activity", group: "Animations", run: (a) => dlg.effectMenu("emph", a), enabled: hasSel },
+  { id: "anim.exit", label: "Exit animation", icon: "LogOut", group: "Animations", run: (a) => dlg.effectMenu("exit", a), enabled: hasSel },
+  { id: "anim.options", label: "Effect options", icon: "SlidersHorizontal", group: "Animations", run: (a) => dlg.effectOptionsMenu(a), enabled: () => ops.selEls().some((e) => e.anim) },
   { id: "anim.pane", label: "Animation pane…", icon: "ListVideo", group: "Animations", run: () => dlg.showAnimationPane() },
   { id: "anim.earlier", label: "Move animation earlier", icon: "ArrowUp", group: "Animations", run: () => ops.reorderAnimation(-1) },
   { id: "anim.later", label: "Move animation later", icon: "ArrowDown", group: "Animations", run: () => ops.reorderAnimation(1) },
@@ -281,6 +294,7 @@ const C: Command[] = [
   // Review
   { id: "rev.spelling", label: "Check spelling as you type", icon: "SpellCheck", group: "Review", run: () => { S.settings.spellcheck = !S.settings.spellcheck; window.api.setSettings({ spellcheck: S.settings.spellcheck }); S.refresh(); }, active: () => S.settings.spellcheck },
   { id: "rev.stats", label: "Presentation statistics", icon: "ChartNoAxesColumn", group: "Review", run: () => dlg.showStatistics() },
+  { id: "rev.check", label: "Slide Check", icon: "ListChecks", group: "Review", shortcut: "F7", run: () => import("./features/check").then((m) => m.showSlideCheck()) },
   { id: "rev.accessibility", label: "Check accessibility", icon: "Accessibility", group: "Review", run: () => dlg.checkAccessibility() },
 
   // View
@@ -339,13 +353,14 @@ const KEYMAP: Record<string, string> = {
   "alt+shift+arrowright": "para.indent", "alt+shift+arrowleft": "para.outdent",
   "ctrl+k": "ins.link", "f5": "show.start", "shift+f5": "show.current", "alt+f5": "show.presenter",
   "ctrl+shift+a": "ai.pane", "ctrl+shift+p": "view.palette", "f11": "view.fullscreen", "f1": "help.shortcuts",
-  "ctrl+alt+=": "view.zoomIn", "ctrl+alt+-": "view.zoomOut",
+  "ctrl+alt+=": "view.zoomIn", "ctrl+alt+-": "view.zoomOut", "f7": "rev.check",
 };
 
 /** Shortcuts for slides and objects (not while typing). */
 const OBJECT_KEYS: Record<string, string> = {
   "ctrl+d": "edit.duplicate", "ctrl+a": "edit.selectAll", "delete": "edit.delete", "backspace": "edit.delete",
   "ctrl+shift+]": "arr.front", "ctrl+shift+[": "arr.back", "ctrl+shift+}": "arr.front", "ctrl+shift+{": "arr.back",
+  "ctrl+g": "arr.group", "ctrl+shift+g": "arr.ungroup",
   "pagedown": "slide.next", "pageup": "slide.prev", "ctrl+shift+arrowup": "slide.up", "ctrl+shift+arrowdown": "slide.down",
   "ctrl+shift+v": "edit.pasteText", "ctrl+ ": "fmt.clear",
 };

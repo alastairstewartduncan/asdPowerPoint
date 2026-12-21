@@ -2,12 +2,12 @@
 // printing and exports, so every view looks the same.
 import {
   PT, isLine, resolveColor, rgba, slideBackground, slideTextColor, tint,
-  type ChartEl, type Deco, type El, type ImageEl, type Para, type Presentation, type Run, type ShapeEl, type Slide,
+  type ChartEl, type Deco, type El, type Gradient, type ImageEl, type MediaEl, type Para, type Presentation, type Run, type ShapeEl, type Slide,
   type TableEl, type TextBody, type TextEl,
 } from "./model";
 import { PROMPTS, baseTextStyle, phStyle } from "./layouts";
 import { onPhone } from "./ui/dom";
-import { shapePath, textArea } from "./shapes";
+import { outlineOf, shapePath, textArea } from "./shapes";
 import { chartSvg } from "./chartsvg";
 
 export type RenderMode = "edit" | "thumb" | "show" | "print";
@@ -36,6 +36,13 @@ function cssFont(f: string) {
   return `"${f.replace(/"/g, "")}", "Segoe UI", system-ui, sans-serif`;
 }
 
+/** A gradient as a CSS background. */
+export function gradCss(g: Gradient, pres: Presentation): string {
+  const stops = [...g.stops].sort((a, b) => a.at - b.at).map((s) => `${rgba(resolveColor(s.color, pres.theme), s.alpha)} ${+(s.at * 100).toFixed(2)}%`).join(", ");
+  // CSS measures angles from the bottom upwards, PowerPoint from left to right.
+  return g.radial ? `radial-gradient(farthest-corner at 50% 50%, ${stops})` : `linear-gradient(${g.angle + 90}deg, ${stops})`;
+}
+
 // ---------- slide ----------
 
 export function renderSlide(slide: Slide, pres: Presentation, opts: RenderOpts): HTMLDivElement {
@@ -46,7 +53,7 @@ export function renderSlide(slide: Slide, pres: Presentation, opts: RenderOpts):
     root.style.backgroundImage = `url("${bg.image}")`;
     root.style.backgroundSize = "cover";
     root.style.backgroundPosition = "center";
-  }
+  } else if (bg.grad) root.style.backgroundImage = gradCss(bg.grad, pres);
   const title = slide.layout === "title" || slide.layout === "section";
   if (!slide.hideDeco) {
     const decos = title ? pres.theme.deco.title : pres.theme.deco.content;
@@ -58,7 +65,12 @@ export function renderSlide(slide: Slide, pres: Presentation, opts: RenderOpts):
       continue;
     }
     const node = renderEl(el, slide, pres, opts);
-    if (node) root.append(node);
+    if (!node) continue;
+    if (el.link && opts.mode === "show") {
+      node.dataset.link = el.link;
+      node.classList.add("has-link");
+    }
+    root.append(node);
   }
   const f = pres.footer;
   if (f && (!title || f.showOnTitle) && (f.text || f.slideNumber || f.date)) root.append(...footer(slide, pres, opts.number ?? 0));
@@ -143,6 +155,7 @@ export function renderEl(el: El, slide: Slide, pres: Presentation, opts: RenderO
     case "image": return renderImage(el, opts);
     case "table": return renderTable(el, slide, pres);
     case "chart": return renderChart(el, slide, pres);
+    case "media": return renderMedia(el, opts);
   }
 }
 
@@ -157,7 +170,7 @@ function renderTextEl(el: TextEl, slide: Slide, pres: Presentation, opts: Render
   if (el.ph && empty && opts.mode !== "edit") return null;
   const box = elBox(el);
   if (el.ph) box.dataset.ph = el.ph;
-  const fill = el.fill ? `background:${rgba(resolveColor(el.fill.color, pres.theme), el.fill.alpha)};` : "";
+  const fill = el.fill ? `background:${el.fill.grad ? gradCss(el.fill.grad, pres) : rgba(resolveColor(el.fill.color, pres.theme), el.fill.alpha)};` : "";
   const frame = div("tframe", fill + lineCss(el.line, pres));
   box.append(frame);
   if (el.ph === "pic" && empty) {
@@ -357,6 +370,38 @@ function lineMarker(svg: SVGSVGElement, id: string, kind: string, color: string)
 
 let markerSeq = 0;
 
+/** Adds a gradient to a shape's drawing and returns the fill that uses it. */
+function gradFill(svg: SVGSVGElement, g: Gradient, w: number, h: number, pres: Presentation): string {
+  const id = `gr${++markerSeq}`;
+  const def = document.createElementNS(NS, g.radial ? "radialGradient" : "linearGradient");
+  def.setAttribute("id", id);
+  def.setAttribute("gradientUnits", "userSpaceOnUse");
+  if (g.radial) {
+    def.setAttribute("cx", String(w / 2));
+    def.setAttribute("cy", String(h / 2));
+    def.setAttribute("r", String(Math.hypot(w, h) / 2));
+  } else {
+    // Long enough for the first and last colours to land on the corners, as in CSS.
+    const a = (g.angle * Math.PI) / 180;
+    const len = (Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a))) / 2;
+    def.setAttribute("x1", String(w / 2 - Math.cos(a) * len));
+    def.setAttribute("y1", String(h / 2 - Math.sin(a) * len));
+    def.setAttribute("x2", String(w / 2 + Math.cos(a) * len));
+    def.setAttribute("y2", String(h / 2 + Math.sin(a) * len));
+  }
+  for (const s of [...g.stops].sort((a, b) => a.at - b.at)) {
+    const stop = document.createElementNS(NS, "stop");
+    stop.setAttribute("offset", String(s.at));
+    stop.setAttribute("stop-color", resolveColor(s.color, pres.theme));
+    if (s.alpha) stop.setAttribute("stop-opacity", String(1 - s.alpha));
+    def.append(stop);
+  }
+  const defs = document.createElementNS(NS, "defs");
+  defs.append(def);
+  svg.prepend(defs);
+  return `url(#${id})`;
+}
+
 function renderShape(el: ShapeEl, slide: Slide, pres: Presentation, opts: RenderOpts): HTMLElement {
   const box = elBox(el);
   const t = pres.theme;
@@ -407,17 +452,28 @@ function renderShape(el: ShapeEl, slide: Slide, pres: Presentation, opts: Render
     return box;
   }
   const p = document.createElementNS(NS, "path");
-  p.setAttribute("d", shapePath(el.shape, w, h));
+  p.setAttribute("d", outlineOf(el, w, h));
   p.setAttribute("fill-rule", "evenodd");
   const fill = el.fill === undefined ? { color: "@accent1" } : el.fill;
-  p.setAttribute("fill", fill ? rgba(resolveColor(fill.color, t), fill.alpha) : "none");
+  p.setAttribute("fill", !fill ? "none" : fill.grad ? gradFill(svg, fill.grad, w, h, pres) : rgba(resolveColor(fill.color, t), fill.alpha));
   const stroke = el.line === undefined ? { color: tint(resolveColor("@accent1", t), -0.3), width: 1 } : el.line;
   if (stroke) {
-    p.setAttribute("stroke", resolveColor(stroke.color, t));
+    p.setAttribute("stroke", rgba(resolveColor(stroke.color, t), stroke.alpha));
     p.setAttribute("stroke-width", String(stroke.width * PT));
     if (stroke.dash && stroke.dash !== "solid") p.setAttribute("stroke-dasharray", stroke.dash === "dot" ? "2 4" : "8 5");
   }
   svg.append(p);
+  // Drawings and other unfilled freeforms are easier to click with a wider, invisible stroke.
+  if (el.geom && !fill) {
+    p.setAttribute("stroke-linecap", "round");
+    p.setAttribute("stroke-linejoin", "round");
+    const hit = p.cloneNode() as SVGPathElement;
+    hit.setAttribute("stroke", "transparent");
+    hit.setAttribute("stroke-width", String(Math.max(12, (stroke?.width ?? 0) * PT + 8)));
+    hit.setAttribute("class", "hit");
+    svg.append(hit);
+    box.classList.add("is-line");
+  }
   // Light and dark faces make the cube and cylinder look 3-D.
   if (el.shape === "cube" || el.shape === "can") svg.style.overflow = "visible";
   box.append(svg);
@@ -454,6 +510,65 @@ function renderImage(el: ImageEl, opts: RenderOpts): HTMLElement {
   wrap.append(img);
   box.append(wrap);
   return box;
+}
+
+/** Video and sound play only in slide shows and web pages; everywhere else they are a still picture. */
+function renderMedia(el: MediaEl, opts: RenderOpts): HTMLElement {
+  const box = elBox(el);
+  const live = opts.mode === "show";
+  if (el.media === "audio") {
+    const badge = div("media-badge audio");
+    badge.append(mediaIcon("audio"));
+    box.append(badge);
+  } else if (!live) {
+    const wrap = div("img-wrap media-still");
+    if (el.poster) {
+      const img = document.createElement("img");
+      img.src = el.poster;
+      img.alt = el.alt ?? "";
+      img.draggable = false;
+      img.style.cssText = "width:100%;height:100%;object-fit:contain";
+      wrap.append(img);
+    }
+    const badge = div("media-badge");
+    badge.append(mediaIcon("video"));
+    box.append(wrap, badge);
+  }
+  if (live) {
+    const m = document.createElement(el.media);
+    // iPhone .mov files usually hold the same video as .mp4, but only play under that name.
+    m.src = el.src.replace(/^data:video\/quicktime/, "data:video/mp4");
+    m.preload = "auto";
+    m.className = "media-live";
+    // Attributes rather than properties, so they survive in exported pages.
+    if (el.loop) m.setAttribute("loop", "");
+    if (el.muted) m.setAttribute("muted", "");
+    m.muted = !!el.muted;
+    if (m instanceof HTMLVideoElement) {
+      if (el.poster) m.poster = el.poster;
+      m.setAttribute("playsinline", "");
+    }
+    if (el.alt) m.setAttribute("aria-label", el.alt);
+    if (el.autoplay) m.dataset.autoplay = "1";
+    box.append(m);
+  }
+  return box;
+}
+
+function mediaIcon(kind: "video" | "audio"): SVGSVGElement {
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("d", kind === "video" ? "M8 5v14l11-7z" : "M4 9v6h4l5 4V5L8 9z M15.5 8.5a5 5 0 0 1 0 7 M18 6a8.5 8.5 0 0 1 0 12");
+  p.setAttribute("fill", kind === "video" ? "currentColor" : "none");
+  if (kind === "audio") {
+    p.setAttribute("stroke", "currentColor");
+    p.setAttribute("stroke-width", "1.8");
+    p.setAttribute("stroke-linejoin", "round");
+    p.setAttribute("stroke-linecap", "round");
+  }
+  svg.append(p);
+  return svg;
 }
 
 export function tableColors(el: TableEl, pres: Presentation) {

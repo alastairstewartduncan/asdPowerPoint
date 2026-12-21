@@ -332,8 +332,15 @@ export const androidApi: Api = {
   async addVersion(key, json) {
     const prefix = `ver:${hashKey(key)}:`;
     await kvSet(`${prefix}${Date.now()}:${json.length}`, json);
-    const keys = (await kvKeys(prefix)).sort();
-    for (const old of keys.slice(0, Math.max(0, keys.length - 50))) await kvDelete(old);
+    // Up to 50 versions, or fewer when videos make them big.
+    const MAX_CHARS = 100 * 1024 * 1024;
+    let total = 0;
+    let kept = 0;
+    for (const k of (await kvKeys(prefix)).sort().reverse()) {
+      total += +k.split(":").pop()!;
+      if (kept < 2 || (kept < 50 && total <= MAX_CHARS)) kept++;
+      else await kvDelete(k);
+    }
   },
   async listVersions(key) {
     const prefix = `ver:${hashKey(key)}:`;

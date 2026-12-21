@@ -1,6 +1,6 @@
 // Inserting pictures, tables, charts, shapes, icons, symbols, dates and WordArt.
 import { icons } from "lucide";
-import { isLine, newId, type ChartEl, type ChartKind, type El, type ShapeKind, type TableEl } from "./model";
+import { isLine, newId, type MediaEl, type ChartEl, type ChartKind, type El, type ShapeKind, type TableEl } from "./model";
 import { S, curSlide } from "./state";
 import * as ops from "./ops";
 import * as text from "./editor/text";
@@ -30,7 +30,7 @@ export function shapesMenu(anchor?: HTMLElement, change = false) {
     body.append(h("div", { class: "popup-title" }, g), h("div", { class: "shape-grid" }, ...SHAPES.filter((s) => s.group === g).map((s) =>
       h("button", { class: "shape-btn", title: s.label, onclick: () => {
         closePopups();
-        if (change) ops.update("Change Shape", (e) => { if (e.type === "shape" && !isLine(e)) e.shape = s.kind; });
+        if (change) ops.update("Change Shape", (e) => { if (e.type === "shape" && !isLine(e)) { e.shape = s.kind; delete e.geom; delete e.radius; } });
         else startInsert({ kind: "shape", shape: s.kind as ShapeKind });
       } }, shapeIcon(s.kind as ShapeKind, 22)))));
   }
@@ -111,6 +111,97 @@ export function pictureToBackground() {
     s.els = s.els.filter((e) => e.id !== el.id);
     S.sel = [];
   }, { structure: true });
+}
+
+// ---------- video and sound ----------
+
+const MAX_MEDIA_MB = 50;
+
+export function insertMedia(kind: "video" | "audio") {
+  const input = h("input", { type: "file", accept: kind === "video" ? "video/*" : "audio/*", style: "display:none" }) as HTMLInputElement;
+  input.addEventListener("change", () => {
+    const f = input.files?.[0];
+    if (f) void insertMediaFile(f, kind);
+    input.remove();
+  });
+  input.addEventListener("cancel", () => input.remove());
+  document.body.append(input);
+  input.click();
+}
+
+/** Loads a video or sound far enough to know its size, and takes a picture of a video near its start. */
+function lookAt(url: string, kind: "video" | "audio"): Promise<{ w: number; h: number; poster?: string } | null> {
+  return new Promise((resolve) => {
+    const m = document.createElement(kind);
+    const timer = setTimeout(() => done(null), 15000);
+    const done = (r: { w: number; h: number; poster?: string } | null) => {
+      clearTimeout(timer);
+      m.onerror = m.onseeked = m.onloadeddata = m.onloadedmetadata = null;
+      m.removeAttribute("src");
+      m.load();
+      resolve(r);
+    };
+    m.muted = true;
+    m.preload = "auto";
+    m.onerror = () => done(null);
+    if (m instanceof HTMLVideoElement) {
+      m.onloadeddata = () => {
+        // A file with sound but no picture this device can show has no size.
+        if (!m.videoWidth) return done(null);
+        m.onseeked = () => {
+          const k = Math.min(1, 1280 / Math.max(m.videoWidth, m.videoHeight));
+          const c = document.createElement("canvas");
+          c.width = Math.round(m.videoWidth * k);
+          c.height = Math.round(m.videoHeight * k);
+          c.getContext("2d")!.drawImage(m, 0, 0, c.width, c.height);
+          done({ w: m.videoWidth, h: m.videoHeight, poster: c.toDataURL("image/jpeg", 0.85) });
+        };
+        m.currentTime = Math.min(1, (Number.isFinite(m.duration) ? m.duration : 1) / 4);
+      };
+    } else m.onloadedmetadata = () => done({ w: 72, h: 72 });
+    m.src = url;
+  });
+}
+
+export async function insertMediaFile(f: File, kind: "video" | "audio" = f.type.startsWith("audio/") ? "audio" : "video") {
+  if (f.size > MAX_MEDIA_MB * 1024 * 1024) {
+    return alertBox("That file is too big", `Videos and sounds can be up to ${MAX_MEDIA_MB} MB, and this one is ${Math.round(f.size / 1024 / 1024)} MB. Trim it or save it at a lower quality first.`);
+  }
+  const mime = /\.mov$/i.test(f.name) ? "video/quicktime" : f.type || (kind === "video" ? "video/mp4" : "audio/mpeg");
+  // Same change of name as when it plays: see renderMedia.
+  const url = URL.createObjectURL(new Blob([f], { type: mime === "video/quicktime" ? "video/mp4" : mime }));
+  const info = await lookAt(url, kind);
+  URL.revokeObjectURL(url);
+  if (!info) return alertBox("Couldn't add the file", kind === "video" ? "This video can't be played here. Save it as an MP4 (H.264) video and try again." : "This sound can't be played here. Save it as an MP3 file and try again.");
+  const src = await new Promise<string>((res) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, `data:${mime};base64,`));
+    r.readAsDataURL(f);
+  });
+  const k = kind === "video" ? Math.min((S.pres.width * 0.6) / info.w, (S.pres.height * 0.6) / info.h) : 1;
+  const w = Math.round(info.w * k), hh = Math.round(info.h * k);
+  const el: MediaEl = { id: newId(), type: "media", media: kind, src, x: Math.round((S.pres.width - w) / 2), y: Math.round((S.pres.height - hh) / 2), w, h: hh, ...(info.poster ? { poster: info.poster } : {}) };
+  ops.insertEl(el);
+  toast(`${kind === "video" ? "Video" : "Sound"} added. It plays in the slide show.`);
+}
+
+/** Uses a picture of the user's choice as the still for a video. */
+export async function changePoster() {
+  const el = ops.selEls().find((e) => e.type === "media" && e.media === "video");
+  const f = el && (await window.api.pickImage());
+  if (!el || !f) return;
+  let poster = await downscale(f.dataUrl);
+  if (!/^data:image\/(png|jpeg)/.test(poster)) {
+    const img = new Image();
+    img.src = poster;
+    await img.decode().catch(() => undefined);
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth || 1280;
+    c.height = img.naturalHeight || 720;
+    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    poster = c.toDataURL("image/png");
+  }
+  ops.update("Poster", (e) => { if (e.type === "media") e.poster = poster; }, [el]);
 }
 
 // ---------- tables ----------

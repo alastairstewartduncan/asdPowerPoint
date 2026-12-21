@@ -102,7 +102,7 @@ ready.then(async () => {
   const editText = () => h("button", { class: "qb-btn", title: "Edit text", "aria-label": "Edit text", onclick: () => text.startEdit(S.sel[0]) }, icon("TextCursorInput", 21));
   const done = () => h("button", { class: "qb-btn", title: "Done", "aria-label": "Done", onclick: () => { text.commitEdit(); canvas.focusCanvas(); } }, icon("Check", 21));
   const textTools = () => [qb("fmt.bold"), qb("fmt.italic"), qb("fmt.underline"), qb("fmt.shrink"), qb("fmt.grow"), qb("para.bullets"), menu("Alignment", "AlignLeft", ["para.left", "para.center", "para.right", "para.justify"])];
-  const objectTools = () => [qb("edit.duplicate"), menu("Arrange", "Layers", ["arr.front", "arr.back", "arr.forward", "arr.backward", "arr.rotR", "arr.flipH"]), qb("edit.delete")];
+  const objectTools = () => [qb("edit.duplicate"), menu("Arrange", "Layers", ["arr.group", "arr.ungroup", "arr.front", "arr.back", "arr.forward", "arr.backward", "arr.rotR", "arr.flipH"]), qb("edit.delete")];
   const BARS: Record<string, () => HTMLElement[]> = {
     none: () => [qb("slide.new", "Slide"), qb("ins.textbox", "Text"), qb("ins.picture", "Picture"), qb("ins.shapes", "Shape"), qb("design.themes", "Theme")],
     editing: () => [done(), ...textTools()],
@@ -110,7 +110,8 @@ ready.then(async () => {
     image: () => [qb("pic.crop"), qb("pic.change"), qb("pic.mask"), qb("shape.outline"), ...objectTools()],
     table: () => [qb("tbl.rowBelow"), qb("tbl.colRight"), qb("tbl.delRow"), qb("tbl.delCol"), qb("tbl.color"), ...objectTools()],
     chart: () => [qb("chart.data"), qb("chart.type"), qb("chart.legend"), qb("chart.labels"), ...objectTools()],
-    object: () => objectTools(),
+    media: () => [qb("media.autoplay"), qb("media.loop"), qb("media.muted"), qb("shape.alt"), ...objectTools()],
+    object: () => [qb("arr.group"), qb("arr.ungroup"), ...objectTools()],
   };
   const tools = h("div", { class: "qb-tools" });
   quickbar.append(tools, h("button", { class: "qb-btn qb-more", title: "All tools", onclick: () => (body.contains("sheet-open") ? closeSheet() : openSheet()) }, icon("LayoutGrid", 18), "Tools"));
@@ -270,7 +271,13 @@ ready.then(async () => {
     if (!root || !touch) return;
     const t = e.changedTouches[0];
     const dx = t.clientX - touch.x, dy = t.clientY - touch.y;
+    const from = touch;
     touch = null;
+    // Drawing and zooming follow the finger themselves; only a swipe up from the bottom still brings the buttons.
+    if (root.classList.contains("tool-on")) {
+      if (from.y > window.innerHeight - 60 || dy === 0) pointerTo(root, t);
+      return;
+    }
     if (root.classList.contains("laser-on") || Math.hypot(dx, dy) < 40) return;
     swiped = true;
     if (Math.abs(dx) > Math.abs(dy)) key(dx < 0 ? "ArrowRight" : "ArrowLeft");

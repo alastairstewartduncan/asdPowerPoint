@@ -2,7 +2,7 @@
 // header & footer, animation pane, statistics, options, about and more.
 import { PROVIDERS, providerById, type ModelInfo } from "../shared/providers";
 import {
-  hasText, isLine, resolveColor, textOf, type AnimEffect, type ChartKind, type Color, type El, type LayoutId, type Line,
+  hasText, isLine, paraGroups, resolveColor, slideAnims, textOf, tint, type AnimEffect, type AnimSlot, type EmphasisEffect, type Fill, type Gradient, type ChartKind, type Color, type El, type LayoutId, type Line,
   type Run, type Slide, type TextEl, type Theme, type TransitionType,
 } from "./model";
 import { THEMES, VARIANTS } from "./themes";
@@ -12,7 +12,7 @@ import * as ops from "./ops";
 import * as text from "./editor/text";
 import { h, icon, onPhone, openDialog, popupMenu, toast, alertBox } from "./ui/dom";
 import { colorMenu } from "./ui/colors";
-import { scaledSlide } from "./render";
+import { gradCss, scaledSlide } from "./render";
 import { newSlide } from "./layouts";
 import { updateProviderBadge } from "./panels/ai";
 import logoLockup from "./assets/logo-lockup.png";
@@ -92,7 +92,11 @@ export function showBackground() {
     preview.innerHTML = "";
     preview.append(scaledSlide({ ...slide, bg }, S.pres, 300, { mode: "thumb" }));
   };
-  const colorBtn: HTMLButtonElement = h("button", { class: "btn", onclick: () => colorMenu(colorBtn, (c) => { bg = { ...bg, color: c ?? undefined }; renderPreview(); }, [{ label: "Theme background", icon: "RotateCcw", value: null }]) }, icon("PaintBucket", 15), " Colour…");
+  const colorBtn: HTMLButtonElement = h("button", { class: "btn", onclick: () => colorMenu(colorBtn, (c) => { bg = { ...bg, color: c ?? undefined, grad: undefined }; renderPreview(); }, [{ label: "Theme background", icon: "RotateCcw", value: null }]) }, icon("PaintBucket", 15), " Colour…");
+  const gradBtn = h("button", { class: "btn", onclick: async () => {
+    const g = await gradientDialog(bg.grad);
+    if (g) { bg = { color: g.stops[0].color, grad: g }; renderPreview(); }
+  } }, icon("Blend", 15), " Gradient…");
   const pic = h("button", { class: "btn", onclick: async () => {
     const f = await window.api.pickImage();
     if (f) { bg = { ...bg, image: f.dataUrl }; renderPreview(); }
@@ -102,7 +106,7 @@ export function showBackground() {
   renderPreview();
   const d = openDialog("Format Background", [
     preview,
-    h("div", { class: "row gap wrap" }, colorBtn, pic, noPic),
+    h("div", { class: "row gap wrap" }, colorBtn, gradBtn, pic, noPic),
     h("label", { class: "check" }, hide, " Hide background graphics"),
   ], [
     { label: "Reset", value: "reset" }, { label: "Apply to all", value: "all" }, { label: "Cancel", value: "cancel" }, { label: "Apply", value: "ok", primary: true },
@@ -110,6 +114,7 @@ export function showBackground() {
   d.result.then((v) => {
     if (v === "reset") return ops.setBackground(undefined);
     if (v !== "ok" && v !== "all") return;
+    if (!bg.grad) delete bg.grad;
     const clean = bg.color || bg.image ? bg : undefined;
     ops.setBackground(clean, v === "all");
     if (!!slide.hideDeco !== hide.checked) ops.tx("Background Graphics", () => { curSlide().hideDeco = hide.checked || undefined; }, { structure: true });
@@ -121,14 +126,65 @@ export function showBackground() {
 export function fillMenu(anchor?: HTMLElement) {
   colorMenu(anchor!, (c) => ops.update("Shape Fill", (e) => {
     if (e.type === "shape" || e.type === "text") e.fill = c ? { color: c } : null;
-  }), [{ label: "No fill", icon: "Ban", value: null }]);
+  }), [
+    { label: "No fill", icon: "Ban", value: null },
+    { label: "Gradient…", icon: "Blend", run: async () => {
+      const cur = ops.selEls().map((e) => (e as { fill?: Fill | null }).fill?.grad).find(Boolean);
+      const g = await gradientDialog(cur);
+      if (g) ops.update("Gradient Fill", (e) => { if ((e.type === "shape" && !isLine(e)) || e.type === "text") e.fill = { color: g.stops[0].color, grad: structuredClone(g) }; });
+    } },
+  ]);
+}
+
+const DIRECTIONS: { label: string; angle: number; radial?: boolean }[] = [
+  { label: "Top to bottom", angle: 90 }, { label: "Left to right", angle: 0 }, { label: "Diagonal down", angle: 45 }, { label: "Diagonal up", angle: 315 },
+  { label: "Bottom to top", angle: 270 }, { label: "Right to left", angle: 180 }, { label: "From the centre", angle: 0, radial: true },
+];
+
+/** Chooses a gradient: a ready-made one in the theme's colours, or any two colours and a direction. */
+async function gradientDialog(cur?: Gradient): Promise<Gradient | null> {
+  const t = S.pres.theme;
+  let g: Gradient = structuredClone(cur) ?? { angle: 90, stops: [{ at: 0, color: "@accent1" }, { at: 1, color: tint(resolveColor("@accent1", t), -0.45) }] };
+  const preview = h("div", { class: "grad-preview" });
+  const first = h("input", { type: "color", "aria-label": "First colour" }) as HTMLInputElement;
+  const last = h("input", { type: "color", "aria-label": "Last colour" }) as HTMLInputElement;
+  const dir = h("select", { class: "input" }, ...DIRECTIONS.map((d, i) => h("option", { value: String(i) }, d.label))) as HTMLSelectElement;
+  const show = () => {
+    preview.style.background = gradCss(g, S.pres);
+    first.value = resolveColor(g.stops[0].color, t);
+    last.value = resolveColor(g.stops[g.stops.length - 1].color, t);
+    const i = DIRECTIONS.findIndex((d) => !!d.radial === !!g.radial && (g.radial || d.angle === ((g.angle % 360) + 360) % 360));
+    dir.value = i < 0 ? "" : String(i);
+  };
+  const recolor = () => {
+    g = { ...g, stops: [{ ...g.stops[0], at: 0, color: first.value }, { ...g.stops[g.stops.length - 1], at: 1, color: last.value }] };
+    show();
+  };
+  first.addEventListener("input", recolor);
+  last.addEventListener("input", recolor);
+  dir.addEventListener("change", () => {
+    const d = DIRECTIONS[+dir.value];
+    g = { stops: g.stops, angle: d.angle, ...(d.radial ? { radial: true } : {}) };
+    show();
+  });
+  const accents = [1, 2, 3, 4, 5, 6].map((i) => `@accent${i}` as Color);
+  const presets: Gradient["stops"][] = [
+    ...accents.map((c) => [{ at: 0, color: tint(resolveColor(c, t), 0.55) }, { at: 1, color: c }]),
+    ...accents.map((c) => [{ at: 0, color: c }, { at: 1, color: tint(resolveColor(c, t), -0.45) }]),
+    ...accents.map((c, i) => [{ at: 0, color: c }, { at: 1, color: accents[(i + 1) % 6] }]),
+  ];
+  const grid = h("div", { class: "grad-grid" }, ...presets.map((stops, i) => h("button", { class: "grad-swatch", title: `Gradient ${i + 1}`, "aria-label": `Gradient ${i + 1}`, style: `background:${gradCss({ stops, angle: 45 }, S.pres)}`, onclick: () => { g = { ...g, stops: structuredClone(stops) }; show(); } })));
+  show();
+  const d = openDialog("Gradient", [preview, grid, h("div", { class: "row gap wrap" }, field("From", first), field("To", last), field("Direction", dir))],
+    [{ label: "Cancel", value: "cancel" }, { label: "Apply", value: "ok", primary: true }], { width: 420 });
+  return (await d.result) === "ok" ? g : null;
 }
 
 const WEIGHTS = [0.25, 0.5, 0.75, 1, 1.5, 2.25, 3, 4.5, 6];
 
 export function outlineMenu(anchor?: HTMLElement) {
   const setLine = (fn: (l: Line) => Line | null) => ops.update("Shape Outline", (e) => {
-    if (e.type === "chart" || e.type === "table") return;
+    if (e.type === "chart" || e.type === "table" || e.type === "media") return;
     const cur: Line = (e as { line?: Line | null }).line ?? { color: isLine(e) ? "@accent1" : "@text", width: isLine(e) ? 2 : 1 };
     (e as { line?: Line | null }).line = fn(cur);
   });
@@ -468,7 +524,7 @@ function elLabel(e: El): string {
   if (e.name) return e.name;
   const t = e.type === "text" || e.type === "shape" ? textOf((e as TextEl).text).split("\n")[0].trim() : "";
   const kind = e.ph ? ({ title: "Title", ctrTitle: "Title", subTitle: "Subtitle", body: "Content", body2: "Content", head1: "Heading", head2: "Heading", caption: "Caption", pic: "Picture placeholder" } as const)[e.ph]
-    : e.type === "text" ? "Text box" : e.type === "shape" ? (isLine(e) ? "Line" : "Shape") : e.type === "image" ? "Picture" : e.type === "table" ? "Table" : "Chart";
+    : e.type === "text" ? "Text box" : e.type === "shape" ? (isLine(e) ? "Line" : e.geom ? "Freeform" : "Shape") : e.type === "image" ? "Picture" : e.type === "table" ? "Table" : e.type === "media" ? (e.media === "video" ? "Video" : "Sound") : "Chart";
   return t ? `${kind}: ${t.slice(0, 40)}` : kind;
 }
 
@@ -479,8 +535,8 @@ export function showSelectionPane() {
     const els = [...curSlide().els].reverse();
     if (!els.length) list.append(h("p", { class: "muted" }, "This slide is empty."));
     for (const e of els) {
-      list.append(h("div", { class: "sel-row" + (S.sel.includes(e.id) ? " active" : "") },
-        h("button", { class: "sel-name", onclick: () => { ops.select([e.id]); render(); } }, elLabel(e)),
+      list.append(h("div", { class: "sel-row" + (S.sel.includes(e.id) ? " active" : ""), style: e.group ? `padding-left:${e.group.length * 16}px` : "" },
+        h("button", { class: "sel-name", title: e.group ? "In a group" : "", onclick: () => { ops.select([e.id]); render(); } }, elLabel(e)),
         h("button", { class: "icon-btn", title: "Bring forward", onclick: () => { ops.select([e.id]); ops.order("forward"); render(); } }, icon("ChevronUp", 14)),
         h("button", { class: "icon-btn", title: "Send backward", onclick: () => { ops.select([e.id]); ops.order("backward"); render(); } }, icon("ChevronDown", 14)),
         h("button", { class: "icon-btn", title: "Rename", onclick: async () => {
@@ -507,27 +563,74 @@ export const ANIMATIONS: { id: AnimEffect; label: string; icon: string }[] = [
   { id: "split", label: "Split", icon: "SeparatorVertical" },
 ];
 
+export const EMPHASIS: { id: EmphasisEffect; label: string; icon: string }[] = [
+  { id: "pulse", label: "Pulse", icon: "Activity" },
+  { id: "grow", label: "Grow", icon: "Maximize2" },
+  { id: "spin", label: "Spin", icon: "RotateCw" },
+  { id: "teeter", label: "Teeter", icon: "Vibrate" },
+];
+
+export const EXITS: { id: AnimEffect; label: string; icon: string }[] = ANIMATIONS.map((a) => ({
+  ...a,
+  label: { appear: "Disappear", fade: "Fade out", "fly-bottom": "Fly out", "fly-left": "Fly out left", "fly-right": "Fly out right", "fly-top": "Fly out top", float: "Float out", zoom: "Zoom out", wipe: "Wipe out", split: "Split out" }[a.id],
+}));
+
+const EFFECTS: Record<AnimSlot, { id: string; label: string; icon: string }[]> = { anim: ANIMATIONS, emph: EMPHASIS, exit: EXITS };
+
+/** The emphasis or exit effects for the selected objects. */
+export function effectMenu(slot: "emph" | "exit", anchor?: HTMLElement) {
+  const cur = ops.selEls()[0]?.[slot]?.effect;
+  popupMenu(anchor!, [
+    ...EFFECTS[slot].map((x) => ({ label: x.label, icon: x.icon, checked: x.id === cur, run: () => {
+      ops.setAnimation(x.id, slot);
+      import("./features/show").then((m) => m.previewAnimations());
+    } })),
+    ...(cur ? ["sep" as const, { label: "Remove", icon: "Ban", run: () => ops.update("Remove Animation", (e) => delete e[slot]) }] : []),
+  ]);
+}
+
+/** Whether text comes in all together or a paragraph at a time. */
+export function effectOptionsMenu(anchor?: HTMLElement) {
+  const els = ops.selEls().filter((e) => e.anim && paraGroups(e).length > 1);
+  if (!els.length) return toast("Give some text with more than one paragraph an entrance animation first.");
+  const cur = els[0].anim!.byPara;
+  const set = (byPara: boolean | "click" | undefined) => ops.updateAnim("Effect Options", els, "anim", { byPara });
+  popupMenu(anchor!, [
+    { label: "All together", icon: "Square", checked: !cur, run: () => set(undefined) },
+    { label: "A paragraph on each click", icon: "MousePointerClick", checked: cur === "click", run: () => set("click") },
+    { label: "Paragraphs one after another", icon: "ListVideo", checked: cur === true, run: () => set(true) },
+  ]);
+}
+
 export function showAnimationPane() {
   const list = h("div", { class: "sel-list" });
   const render = () => {
     list.innerHTML = "";
-    const els = curSlide().els.filter((e) => e.anim).sort((a, b) => a.anim!.order - b.anim!.order);
-    if (!els.length) list.append(h("p", { class: "muted" }, "Nothing on this slide is animated. Select an object and choose an effect on the Animations tab."));
+    const anims = slideAnims(curSlide());
+    if (!anims.length) list.append(h("p", { class: "muted" }, "Nothing on this slide is animated. Select an object and choose an effect on the Animations tab."));
     let click = 0;
-    els.forEach((e, i) => {
-      if (e.anim!.trigger === "click") click++;
+    anims.forEach(({ el: e, slot, a }, i) => {
+      if (a.trigger === "click") click++;
+      const num = a.trigger === "click" ? String(click) : i === 0 ? "0" : "";
+      // Paragraphs that each wait for a click use up numbers of their own.
+      if (slot === "anim" && a.byPara === "click") click += Math.max(0, paraGroups(e).length - 1);
+      const pick = () => {
+        ops.select([e.id]);
+        S.animSlot = slot;
+      };
       const trig = h("select", { class: "input small-sel" },
-        h("option", { value: "click", selected: e.anim!.trigger === "click" }, "On click"),
-        h("option", { value: "with", selected: e.anim!.trigger === "with" }, "With previous"),
-        h("option", { value: "after", selected: e.anim!.trigger === "after" }, "After previous")) as HTMLSelectElement;
-      trig.addEventListener("change", () => { ops.update("Animation", (x) => { if (x.anim) x.anim.trigger = trig.value as "click"; }, [e]); render(); });
-      list.append(h("div", { class: "sel-row" + (S.sel.includes(e.id) ? " active" : "") },
-        h("span", { class: "anim-num" }, e.anim!.trigger === "click" ? String(click) : i === 0 ? "0" : ""),
-        h("button", { class: "sel-name", onclick: () => { ops.select([e.id]); render(); } }, `${ANIMATIONS.find((a) => a.id === e.anim!.effect)?.label ?? e.anim!.effect}: ${elLabel(e)}`),
+        h("option", { value: "click", selected: a.trigger === "click" }, "On click"),
+        h("option", { value: "with", selected: a.trigger === "with" }, "With previous"),
+        h("option", { value: "after", selected: a.trigger === "after" }, "After previous")) as HTMLSelectElement;
+      trig.addEventListener("change", () => { ops.updateAnim("Animation", [e], slot, { trigger: trig.value as "click" }); render(); });
+      const active = S.sel.includes(e.id) && ops.activeSlot(e) === slot;
+      list.append(h("div", { class: `sel-row fx-${slot}${active ? " active" : ""}` },
+        h("span", { class: "anim-num" }, num),
+        h("button", { class: "sel-name", onclick: () => { pick(); render(); } }, `${EFFECTS[slot].find((x) => x.id === a.effect)?.label ?? a.effect}: ${elLabel(e)}`),
         trig,
-        h("button", { class: "icon-btn", title: "Earlier", onclick: () => { ops.select([e.id]); ops.reorderAnimation(-1); render(); } }, icon("ChevronUp", 14)),
-        h("button", { class: "icon-btn", title: "Later", onclick: () => { ops.select([e.id]); ops.reorderAnimation(1); render(); } }, icon("ChevronDown", 14)),
-        h("button", { class: "icon-btn", title: "Remove", onclick: () => { ops.update("Remove Animation", (x) => delete x.anim, [e]); render(); } }, icon("X", 14))));
+        h("button", { class: "icon-btn", title: "Earlier", onclick: () => { pick(); ops.reorderAnimation(-1); render(); } }, icon("ChevronUp", 14)),
+        h("button", { class: "icon-btn", title: "Later", onclick: () => { pick(); ops.reorderAnimation(1); render(); } }, icon("ChevronDown", 14)),
+        h("button", { class: "icon-btn", title: "Remove", onclick: () => { ops.update("Remove Animation", (x) => delete x[slot], [e]); render(); } }, icon("X", 14))));
     });
   };
   render();
@@ -562,7 +665,8 @@ export function transitionOptionsMenu(anchor?: HTMLElement) {
 
 export function showStatistics() {
   const slides = S.pres.slides;
-  let words = 0, pics = 0, charts = 0, tables = 0, shapes = 0, anims = 0;
+  let words = 0, pics = 0, charts = 0, tables = 0, shapes = 0, media = 0;
+  const anims = slides.reduce((n, s) => n + slideAnims(s).length, 0);
   for (const s of slides) {
     for (const e of s.els) {
       if (hasText(e)) words += (textOf((e as TextEl).text).match(/\S+/g) ?? []).length;
@@ -570,13 +674,13 @@ export function showStatistics() {
       if (e.type === "chart") charts++;
       if (e.type === "table") tables++;
       if (e.type === "shape") shapes++;
-      if (e.anim) anims++;
+      if (e.type === "media") media++;
     }
   }
   const notesWords = slides.reduce((n, s) => n + (s.notes.match(/\S+/g) ?? []).length, 0);
   const rows: [string, string | number][] = [
     ["Slides", slides.length], ["Hidden slides", slides.filter((s) => s.hidden).length], ["Words on slides", words], ["Words in notes", notesWords],
-    ["Pictures", pics], ["Charts", charts], ["Tables", tables], ["Shapes", shapes], ["Animations", anims],
+    ["Pictures", pics], ["Charts", charts], ["Tables", tables], ["Shapes", shapes], ["Videos and sounds", media], ["Animations", anims],
     ["Speaking time (notes at 130 words a minute)", `${Math.max(1, Math.round(notesWords / 130))} min`],
   ];
   openDialog("Presentation Statistics", h("table", { class: "stats" }, ...rows.map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", { class: "num-cell" }, String(v))))), undefined, { width: 420 });
@@ -610,7 +714,7 @@ export function showAbout() {
     h("img", { class: "about-logo", src: logoLockup, alt: "A.S.D PowerPoint" }),
     h("p", { class: "muted", style: "text-align:center" }, `Version ${__APP_VERSION__}  ·  `,
       h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); import("./features/updates").then((m) => m.checkForUpdatesNow()); } }, "Check for updates")),
-    h("p", {}, "A presentation app for Windows and Android that opens and saves PowerPoint (.pptx) files, with themes, layouts, pictures, shapes, tables, charts, transitions, animations, slide shows with presenter view, PDF export, printing and an AI assistant."),
+    h("p", {}, "A presentation app for Windows and Android that opens and saves PowerPoint (.pptx) files, with themes, layouts, pictures, video, shapes, tables, charts, transitions, animations, slide shows with presenter view, PDF export, printing and an AI assistant."),
     h("p", { class: "muted small" }, `Copyright © 2026 Alastair Duncan. Built with ${onPhone() ? "Capacitor" : "Electron"} and PptxGenJS. PowerPoint is a trademark of Microsoft; this app is not affiliated with Microsoft.`),
   ], undefined, { width: 460 });
 }
@@ -624,9 +728,9 @@ export function showShortcuts() {
     ["Arrow keys", "Nudge (Ctrl for small steps)"], ["Shift+drag", "Keep proportions / move straight"], ["Ctrl+drag", "Copy while moving"], ["Alt+drag", "Move without snapping"],
     ["Ctrl+C / X / V", "Copy / Cut / Paste"], ["Ctrl+Shift+V", "Paste as plain text"], ["Ctrl+Z / Ctrl+Y", "Undo / Redo"], ["Delete", "Delete"],
     ["Ctrl+B / I / U", "Bold / Italic / Underline"], ["Ctrl+] / Ctrl+[", "Bigger / smaller text"], ["Ctrl+L / E / R / J", "Align left / centre / right / justify"],
-    ["Alt+Shift+→ / ←", "Increase / decrease list level"], ["Ctrl+K", "Link"], ["Ctrl+Shift+] / [", "Bring to front / send to back"],
+    ["Alt+Shift+→ / ←", "Increase / decrease list level"], ["Ctrl+G / Ctrl+Shift+G", "Group / Ungroup"], ["Ctrl+K", "Link"], ["Ctrl+Shift+] / [", "Bring to front / send to back"],
     ["Ctrl+F / Ctrl+H", "Find / Replace"], ["Ctrl+Shift+A", "AI Assistant"], ["Ctrl+Shift+P", "Command palette"], ["Ctrl+Wheel", "Zoom"],
-    ["In a slide show", "→ / Space / click: next · ← : back · number+Enter: go to slide · B / W: black or white screen · L: laser pointer · Esc: end"],
+    ["In a slide show", "→ / Space / click: next · ← : back · number+Enter: go to slide · B / W: black or white screen · L: laser pointer · Ctrl+P: pen · Ctrl+I: highlighter · Ctrl+E: eraser · E: rub everything out · Z: zoom in · Esc: end"],
   ];
   openDialog("Keyboard Shortcuts", h("table", { class: "stats" }, ...rows.map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v)))), undefined, { width: 600 });
 }

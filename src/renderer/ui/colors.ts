@@ -10,7 +10,7 @@ const THEME_SLOTS: Color[] = ["@bg", "@text", "@accent1", "@accent2", "@accent3"
 let recent: string[] = [];
 
 /** Opens a colour menu. `extra` adds items such as "No fill" or "Automatic". */
-export function colorMenu(anchor: HTMLElement, onPick: (c: Color | null) => void, extra: { label: string; icon: string; value: Color | null }[] = []) {
+export function colorMenu(anchor: HTMLElement, onPick: (c: Color | null) => void, extra: { label: string; icon: string; value?: Color | null; run?: () => void }[] = []) {
   const close = () => document.querySelectorAll(".popup").forEach((p) => p.remove());
   const pick = (c: Color | null) => {
     close();
@@ -34,7 +34,7 @@ export function colorMenu(anchor: HTMLElement, onPick: (c: Color | null) => void
     h("div", { class: "popup-title" }, "Standard colours"), std,
     ...(rec ? [h("div", { class: "popup-title" }, "Recent colours"), rec] : []),
     "sep",
-    ...extra.map((x) => ({ label: x.label, icon: x.icon, run: () => onPick(x.value) })),
+    ...extra.map((x) => ({ label: x.label, icon: x.icon, run: x.run ?? (() => onPick(x.value ?? null)) })),
     h("label", { class: "popup-item" }, icon("Palette", 16), h("span", { class: "popup-label" }, "More colours…"), custom),
   ], { className: "wide color-popup" });
 }

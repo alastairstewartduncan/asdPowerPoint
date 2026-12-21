@@ -322,7 +322,7 @@ function registerIpc() {
       frame: false,
       backgroundColor: "#000000",
       title: "A.S.D PowerPoint Slide Show",
-      webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+      webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, autoplayPolicy: "no-user-gesture-required" },
     });
     audience.setMenu(null);
     audience.loadFile(path.join(__dirname, "../renderer/index.html"), { query: { audience: "1" } });
@@ -365,7 +365,15 @@ function registerIpc() {
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(dir, `${Date.now()}.json`), json, "utf8");
     const files = (await fs.readdir(dir)).filter((f) => f.endsWith(".json")).sort();
-    for (const old of files.slice(0, Math.max(0, files.length - 50))) await fs.rm(path.join(dir, old), { force: true });
+    // Up to 50 versions, or fewer when videos make them big.
+    const MAX_BYTES = 300 * 1024 * 1024;
+    let total = 0;
+    let kept = 0;
+    for (const f of files.reverse()) {
+      total += (await fs.stat(path.join(dir, f))).size;
+      if (kept < 3 || (kept < 50 && total <= MAX_BYTES)) kept++;
+      else await fs.rm(path.join(dir, f), { force: true });
+    }
   });
   ipcMain.handle("versions:list", async (_e, key: string) => {
     try {
