@@ -1,0 +1,37 @@
+{
+  "name": "asd-powerpoint",
+  "productName": "A.S.D PowerPoint",
+  "version": "0.1.0",
+  "description": "A Windows presentation app with PowerPoint (.pptx) support, themes, templates, slide shows with presenter view, PDF export, printing and an AI presentation assistant.",
+  "author": "Alastair Duncan",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "dist/main/main.js",
+  "scripts": {
+    "dev": "npm run build && electron .",
+    "build": "vite build && node scripts/build-main.mjs",
+    "start": "electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "npm run build && node test/e2e/smoke.mjs",
+    "dist": "npm run build && electron-builder --win --publish never",
+    "dist:dir": "npm run build && electron-builder --win dir --publish never"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
+    "@types/node": "^26.6.12",
+    "@xmldom/xmldom": "^0.9.8",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
+    "esbuild": "^0.28.2",
+    "jszip": "^3.10.2",
+    "lucide": "^1.94.0",
+    "marked": "^18.4.2",
+    "playwright": "^1.66.1",
+    "pptxgenjs": "^4.0.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
