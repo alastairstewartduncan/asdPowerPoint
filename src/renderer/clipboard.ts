@@ -4,7 +4,7 @@ import { S, curSlide } from "./state";
 import * as ops from "./ops";
 import * as text from "./editor/text";
 import { insertPictureData } from "./insert";
-import { toast } from "./ui/dom";
+import { onPhone, toast } from "./ui/dom";
 
 const MIME = "application/x-asd-powerpoint";
 
@@ -141,7 +141,7 @@ export async function pasteFromButton(plainOnly = false) {
       const t = await navigator.clipboard.readText();
       document.execCommand("insertText", false, t);
     } catch {
-      toast("Press Ctrl+V to paste.");
+      toast(onPhone() ? "There's nothing to paste." : "Press Ctrl+V to paste.");
     }
     return;
   }
@@ -166,7 +166,7 @@ export async function pasteFromButton(plainOnly = false) {
     }
     if (plain) pasteText(plain);
   } catch {
-    toast("Press Ctrl+V to paste.");
+    toast(onPhone() ? "There's nothing to paste." : "Press Ctrl+V to paste.");
   }
 }
 

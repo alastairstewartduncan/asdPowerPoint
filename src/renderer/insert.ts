@@ -5,7 +5,7 @@ import { S, curSlide } from "./state";
 import * as ops from "./ops";
 import * as text from "./editor/text";
 import { SHAPES, shapeIcon } from "./shapes";
-import { h, icon, openDialog, popupMenu, toast, alertBox } from "./ui/dom";
+import { h, icon, onPhone, openDialog, popupMenu, toast, alertBox } from "./ui/dom";
 import { chartSvg } from "./chartsvg";
 
 const closePopups = () => document.querySelectorAll(".popup").forEach((p) => p.remove());
@@ -15,7 +15,8 @@ export function startInsert(mode: NonNullable<typeof S.insert>) {
   S.insert = mode;
   S.sel = [];
   if (S.view !== "normal") S.view = "normal";
-  toast(mode.kind === "text" ? "Click on the slide to add a text box, or drag to set its width." : "Drag on the slide to draw the shape (Shift keeps it in proportion).");
+  if (onPhone()) toast(mode.kind === "text" ? "Tap the slide where the text box should go." : "Tap the slide to add the shape, or drag to draw it.");
+  else toast(mode.kind === "text" ? "Click on the slide to add a text box, or drag to set its width." : "Drag on the slide to draw the shape (Shift keeps it in proportion).");
   S.refresh();
 }
 

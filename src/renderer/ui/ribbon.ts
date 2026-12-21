@@ -1,7 +1,7 @@
 // The ribbon: tabs, groups and controls laid out the way PowerPoint users expect.
 import { S, curSlide } from "../state";
 import { COMMANDS, FONT_SIZES, run, textStyle } from "../commands";
-import { h, icon, popupMenu } from "./dom";
+import { h, icon, onPhone, popupMenu } from "./dom";
 import { colorMenu } from "./colors";
 import { ANIMATIONS, TRANSITIONS, themePreview } from "../dialogs";
 import { THEMES } from "../themes";
@@ -148,15 +148,19 @@ function comboBox(opts: { id: string; className: string; title: string; items: (
     list.querySelectorAll(".combo-item").forEach((el, i) => el.classList.toggle("active", i === active));
     (list.children[active] as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
   };
+  const place = () => {
+    const r = wrap.getBoundingClientRect();
+    Object.assign(list.style, { left: `${r.left}px`, minWidth: `${Math.max(r.width, opts.className === "font-family" ? 240 : 60)}px` });
+    list.style.top = `${Math.max(8, Math.min(r.bottom + 1, window.innerHeight - list.offsetHeight - 8))}px`;
+  };
   const show = () => {
     if (!open) {
       document.querySelectorAll(".combo-list").forEach((l) => l.remove());
-      const r = wrap.getBoundingClientRect();
-      Object.assign(list.style, { left: `${r.left}px`, top: `${r.bottom + 1}px`, minWidth: `${Math.max(r.width, opts.className === "font-family" ? 240 : 60)}px` });
       document.body.append(list);
       open = true;
     }
     render(input.value);
+    place();
     (list.children[active] as HTMLElement | undefined)?.scrollIntoView({ block: "center" });
   };
   const hide = () => {
@@ -215,7 +219,8 @@ function comboBox(opts: { id: string; className: string; title: string; items: (
       refocus();
     } else if (e.key === "Tab") hide();
   });
-  window.addEventListener("resize", hide);
+  // On a phone the window resizes when the keyboard goes away, which opening this list does.
+  window.addEventListener("resize", () => (onPhone() ? open && place() : hide()));
   return wrap;
 }
 

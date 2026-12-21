@@ -10,7 +10,7 @@ import { LAYOUTS } from "./layouts";
 import { S, curSlide } from "./state";
 import * as ops from "./ops";
 import * as text from "./editor/text";
-import { h, icon, openDialog, popupMenu, toast, alertBox } from "./ui/dom";
+import { h, icon, onPhone, openDialog, popupMenu, toast, alertBox } from "./ui/dom";
 import { colorMenu } from "./ui/colors";
 import { scaledSlide } from "./render";
 import { newSlide } from "./layouts";
@@ -610,8 +610,8 @@ export function showAbout() {
     h("img", { class: "about-logo", src: logoLockup, alt: "A.S.D PowerPoint" }),
     h("p", { class: "muted", style: "text-align:center" }, `Version ${__APP_VERSION__}  ·  `,
       h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); import("./features/updates").then((m) => m.checkForUpdatesNow()); } }, "Check for updates")),
-    h("p", {}, "A presentation app for Windows that opens and saves PowerPoint (.pptx) files, with themes, layouts, pictures, shapes, tables, charts, transitions, animations, slide shows with presenter view, PDF export, printing and an AI assistant."),
-    h("p", { class: "muted small" }, "Copyright © 2026 Alastair Duncan. Built with Electron and PptxGenJS. PowerPoint is a trademark of Microsoft; this app is not affiliated with Microsoft."),
+    h("p", {}, "A presentation app for Windows and Android that opens and saves PowerPoint (.pptx) files, with themes, layouts, pictures, shapes, tables, charts, transitions, animations, slide shows with presenter view, PDF export, printing and an AI assistant."),
+    h("p", { class: "muted small" }, `Copyright © 2026 Alastair Duncan. Built with ${onPhone() ? "Capacitor" : "Electron"} and PptxGenJS. PowerPoint is a trademark of Microsoft; this app is not affiliated with Microsoft.`),
   ], undefined, { width: 460 });
 }
 
@@ -710,7 +710,7 @@ function aiSettingsSection(): { el: HTMLElement; save: () => Promise<void> } {
       key.addEventListener("input", () => (pendingKeys[p.id] = key.value.trim() || null));
       const remove = h("button", { class: "btn", onclick: async () => { pendingKeys[p.id] = null; await saveKeyNow(p.id); toast("Key removed"); render(); } }, "Remove");
       box.append(h("label", { class: "field" }, h("span", {}, "API key"), h("div", { class: "row gap" }, key, hasKey ? remove : null)));
-      if (p.keyUrl) box.append(h("p", { class: "muted small" }, h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); window.api.openExternal(p.keyUrl!); } }, `Get a ${p.free ? "free " : ""}key ↗`), " Keys are stored encrypted on this PC and only sent to that service."));
+      if (p.keyUrl) box.append(h("p", { class: "muted small" }, h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); window.api.openExternal(p.keyUrl!); } }, `Get a ${p.free ? "free " : ""}key ↗`), ` Keys are stored encrypted on this ${onPhone() ? "device" : "PC"} and only sent to that service.`));
     }
     const list = loaded[p.id] ?? p.suggested;
     const sel = h("select", { class: "input" }) as HTMLSelectElement;

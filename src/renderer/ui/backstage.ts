@@ -1,6 +1,6 @@
 // The File tab ("backstage") view: Home/New, Open, Info, Save, Export, Print, History, Options.
 import { S } from "../state";
-import { h, icon } from "./dom";
+import { h, icon, onPhone } from "./dom";
 import { run } from "../commands";
 import * as files from "../fileops";
 import { BLANKS, TEMPLATES, buildFromTemplate } from "../features/templates";
@@ -128,7 +128,7 @@ async function recentList(): Promise<HTMLElement> {
   for (const p of recent) {
     const name = p.split(/[\\/]/).pop() ?? p;
     list.append(h("button", { class: "recent-item", onclick: () => { closeBackstage(); files.openPresentation(p); } },
-      icon("Presentation", 20), h("div", {}, h("div", {}, name), h("div", { class: "muted small" }, p))));
+      icon("Presentation", 20), h("div", {}, h("div", {}, name), onPhone() ? null : h("div", { class: "muted small" }, p))));
   }
   return list;
 }
@@ -147,7 +147,7 @@ function infoView(): HTMLElement {
         h("button", { class: "bs-tile", onclick: () => { closeBackstage(); run("file.properties"); } }, icon("Tags", 28), h("div", {}, h("strong", {}, "Properties"), h("div", { class: "muted small" }, "Title and author.")))),
       h("div", { class: "info-props" },
         h("h2", {}, "Properties"),
-        row("File", S.file.path ?? "Not saved yet"),
+        row("File", S.file.path ? (onPhone() ? S.file.name : S.file.path) : "Not saved yet"),
         row("Title", pres.title || "—"),
         row("Author", pres.author || S.settings.authorName || "—"),
         row("Slides", `${pres.slides.length}${pres.slides.some((s) => s.hidden) ? ` (${pres.slides.filter((s) => s.hidden).length} hidden)` : ""}`),

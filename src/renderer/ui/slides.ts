@@ -5,7 +5,7 @@ import { S } from "../state";
 import * as ops from "../ops";
 import * as clip from "../clipboard";
 import { run } from "../commands";
-import { h, icon, popupMenu } from "./dom";
+import { h, icon, onPhone, popupMenu } from "./dom";
 import { layoutMenu } from "../dialogs";
 
 // ---------- thumbnails ----------
@@ -13,7 +13,9 @@ import { layoutMenu } from "../dialogs";
 const cache = new Map<string, { sig: string; node: HTMLElement }>();
 
 function signature(s: Slide, n: number, width: number): string {
-  return `${width}|${n}|${ops.structureVersion}|${JSON.stringify(s)}`;
+  // Pictures are megabytes of text, so a sample of each stands in for the whole.
+  const body = JSON.stringify(s, (_k, v) => (typeof v === "string" && v.length > 4000 ? `${v.length}:${v.slice(v.length >> 1, (v.length >> 1) + 60)}${v.slice(-60)}` : v));
+  return `${width}|${n}|${ops.structureVersion}|${body}`;
 }
 
 /** A thumbnail, reused while the slide hasn't changed. */
@@ -84,6 +86,8 @@ function pointAnchor(ev: MouseEvent): HTMLElement {
 
 /** Drag-and-drop reordering for a list of slide tiles. */
 function makeDraggable(tile: HTMLElement, i: number, list: HTMLElement, vertical: boolean) {
+  // Dragging needs a mouse; on a phone, press and hold a slide for Move Up and Move Down.
+  if (onPhone()) return;
   tile.draggable = true;
   tile.addEventListener("dragstart", (e) => {
     if (!S.slideSel.includes(i)) ops.goToSlide(i);
@@ -175,7 +179,9 @@ function tileFor(s: Slide, i: number, width: number, vertical: boolean, containe
 export function updateSlidesPane() {
   if (!list) return;
   tidyCache();
-  const width = Math.max(100, Math.min(260, (pane.clientWidth || 200) - 44));
+  // On a phone held upright the slides are a strip along the bottom.
+  const strip = getComputedStyle(list).display === "flex";
+  const width = strip ? 104 : Math.max(76, Math.min(260, (pane.clientWidth || 200) - 44));
   const tiles = S.pres.slides.map((s, i) => tileFor(s, i, width, true, list, "thumb"));
   list.replaceChildren(...tiles);
   tiles[S.cur]?.scrollIntoView({ block: "nearest" });
@@ -311,7 +317,7 @@ let notesTimer: number | undefined;
 let notesFor = "";
 
 export function buildNotesPane(): HTMLElement {
-  notes = h("textarea", { class: "notes-input", placeholder: "Click to add notes", "aria-label": "Speaker notes", spellcheck: true }) as HTMLTextAreaElement;
+  notes = h("textarea", { class: "notes-input", placeholder: `${onPhone() ? "Tap" : "Click"} to add notes`, "aria-label": "Speaker notes", spellcheck: true }) as HTMLTextAreaElement;
   const save = () => {
     clearTimeout(notesTimer);
     const i = S.pres.slides.findIndex((s) => s.id === notesFor);

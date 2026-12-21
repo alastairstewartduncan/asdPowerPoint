@@ -5,7 +5,7 @@ import { animSteps, clickSteps, type El, type Presentation, type Slide, type Tra
 import { renderSlide, scaledSlide } from "../render";
 import { S } from "../state";
 import * as ops from "../ops";
-import { h, icon, confirmBox, toast } from "../ui/dom";
+import { h, icon, confirmBox, onPhone, toast } from "../ui/dom";
 
 const reduceMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
@@ -316,7 +316,7 @@ class Show {
     this.order = pres.slides.map((_, i) => i).filter((i) => !pres.slides[i].hidden || i === start);
     this.pos = Math.max(0, this.order.indexOf(start));
     this.root = h("div", { id: "show-root", tabindex: "-1" });
-    this.endEl = h("div", { class: "show-end" }, "End of slide show. Click to exit.");
+    this.endEl = h("div", { class: "show-end" }, `End of slide show. ${onPhone() ? "Tap" : "Click"} to exit.`);
     this.hint = h("div", { class: "show-toolbar" });
     document.body.append(this.root);
     document.body.classList.add("showing");
