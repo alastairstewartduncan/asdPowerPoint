@@ -346,7 +346,9 @@ async function newTools() {
   await page.waitForFunction(() => window.asd.S.pres.slides[1].els.length === 3 || document.querySelector(".overlay"));
   check("a sound isn't taken for a video", await page.locator(".overlay").innerText().then((s) => s.includes("can't be played")));
   await page.locator(".dlg-x").tap();
-  if (!(await state(() => document.body.classList.contains("sheet-open")))) await page.locator(".qb-more").tap();
+  // Choosing a command closes the tools a moment later; opening them before that would be undone.
+  await page.waitForFunction(() => !document.body.classList.contains("sheet-open"));
+  await page.locator(".qb-more").tap();
   await pause(400);
   const [again] = await Promise.all([page.waitForEvent("filechooser"), page.locator('.rb-panel.active [data-cmd="ins.audio"]').tap()]);
   await again.setFiles({ name: "beep.wav", mimeType: "audio/wav", buffer: wav() });
