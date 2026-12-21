@@ -209,7 +209,9 @@ body.mobile .ai-prompt-row .muted { visibility: hidden; }
 
 /* ----- slide show and presenter view ----- */
 body.mobile #show-root { touch-action: none; }
-body.mobile .show-toolbar { left: 0; right: 0; bottom: calc(14px + var(--safe-bottom)); justify-content: center; gap: 12px; pointer-events: none; }
+body.mobile .show-toolbar { left: 0; right: 0; bottom: calc(14px + var(--safe-bottom)); justify-content: center; flex-wrap: wrap; gap: 10px; padding: 0 8px; pointer-events: none; }
+body.mobile .show-toolbar .ink-colors { flex-basis: 100%; justify-content: center; gap: 14px; order: -1; }
+body.mobile .show-toolbar .ink-color { width: 34px; height: 34px; }
 body.mobile #show-root.pointer-active .show-toolbar { pointer-events: auto; }
 body.mobile .show-tb-btn { width: 46px; height: 46px; }
 body.mobile .show-grid { padding: 16px; gap: 10px; justify-content: center; touch-action: pan-y; align-content: safe center; }

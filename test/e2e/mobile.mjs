@@ -313,7 +313,95 @@ async function tablet() {
   check("no errors", !t.errors.length, t.errors.slice(0, 3).join(" | "));
 }
 
-const results = await Promise.allSettled([editing(), filesAndShow(), tablet()]);
+async function newTools() {
+  const t = await open("tools", { width: 412, height: 860 });
+  const { page, check, shot, state, pause } = t;
+  await state(() => {
+    const { S, ops } = window.asd;
+    ops.addSlide("blank");
+    ops.addEls([ops.makeShape("rect", 100, 100, 300, 200), ops.makeShape("ellipse", 600, 100, 300, 200)]);
+    ops.select(S.pres.slides[1].els.map((e) => e.id));
+  });
+  await pause();
+  await page.locator('#quickbar [data-cmd="arr.group"]').tap();
+  await pause();
+  check("the quick bar groups", await state(() => window.asd.S.pres.slides[1].els.every((e) => e.group)));
+  await shot("group");
+  const x0 = await state(() => window.asd.S.pres.slides[1].els.map((e) => e.x));
+  const [x, y] = await t.middle(0);
+  await t.drag([[x, y]], [[x + 40, y + 30]]);
+  const x1 = await state(() => window.asd.S.pres.slides[1].els.map((e) => e.x));
+  check("a finger moves the whole group", x1[0] > x0[0] + 20 && Math.abs(x1[0] - x0[0] - x1[1] + x0[1]) < 0.01, `${x0} to ${x1}`);
+  const hd = await page.locator(".sel-box.multi .h-se").boundingBox();
+  const w0 = await state(() => window.asd.S.pres.slides[1].els[0].w);
+  await t.drag([[hd.x + hd.width / 2, hd.y + hd.height / 2]], [[hd.x - 60, hd.y - 30]]);
+  check("and resizes it", (await state(() => window.asd.S.pres.slides[1].els[0].w)) < w0 - 20);
+
+  await state(() => window.asd.ops.select([]));
+  await page.locator(".qb-more").tap();
+  await pause(400);
+  await page.locator('.rb-tab[data-tab="insert"]').tap();
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.locator('.rb-panel.active [data-cmd="ins.video"]').tap()]);
+  await chooser.setFiles({ name: "beep.wav", mimeType: "audio/wav", buffer: wav() });
+  await page.waitForFunction(() => window.asd.S.pres.slides[1].els.length === 3 || document.querySelector(".overlay"));
+  check("a sound isn't taken for a video", await page.locator(".overlay").innerText().then((s) => s.includes("can't be played")));
+  await page.locator(".dlg-x").tap();
+  if (!(await state(() => document.body.classList.contains("sheet-open")))) await page.locator(".qb-more").tap();
+  await pause(400);
+  const [again] = await Promise.all([page.waitForEvent("filechooser"), page.locator('.rb-panel.active [data-cmd="ins.audio"]').tap()]);
+  await again.setFiles({ name: "beep.wav", mimeType: "audio/wav", buffer: wav() });
+  await page.waitForFunction(() => window.asd.S.pres.slides[1].els.some((e) => e.type === "media"));
+  await pause();
+  check("a sound can be added", (await page.locator('#quickbar [data-cmd="media.autoplay"]').count()) === 1);
+  await shot("sound");
+
+  await state(() => { document.querySelectorAll(".rb-sheet-head [title=Close]").forEach((b) => b.click()); void window.asd.run("rev.check"); });
+  await page.waitForSelector(".check-list");
+  await pause();
+  await shot("check");
+  const dlg = await state(() => { const l = document.querySelector(".check-list"); return l.scrollWidth - l.clientWidth; });
+  check("Slide Check fits the width", dlg <= 1, `${dlg}px over`);
+  await page.locator(".dlg-x").tap();
+
+  // Drawing with a finger doesn't change slides.
+  await page.setViewportSize({ width: 860, height: 412 });
+  await state(() => void window.asd.run("show.current"));
+  await page.waitForSelector(".show-slide");
+  await pause(500);
+  await t.drag([[400, 300]], [[400, 150]]);
+  await pause(700);
+  await shot("show-buttons");
+  const bar = await page.locator(".show-toolbar").evaluate((b) => [...b.querySelectorAll("button")].every((x) => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }));
+  check("all the show buttons are on screen", bar);
+  await page.locator('.show-tb-btn[title^="Pen"]').tap();
+  const slide = () => state(() => document.querySelector(".show-slide").dataset.slide);
+  const s0 = await slide();
+  await t.drag([[250, 100]], [[600, 180]]);
+  await pause();
+  check("a finger draws with the pen", (await page.locator(".show-ink path").count()) === 1 && (await slide()) === s0);
+  await shot("pen");
+  await page.setViewportSize({ width: 412, height: 860 });
+  await pause();
+  await shot("show-upright");
+  check("the show buttons fit an upright phone too", await page.locator(".show-toolbar").evaluate((b) => [...b.querySelectorAll("button")].every((x) => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })));
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.locator(".overlay .btn", { hasText: "Cancel" }).tap();
+  await pause();
+  check("drawings can be thrown away", await state(() => window.asd.S.pres.slides[1].els.length === 3));
+  check("no errors", !t.errors.length, t.errors.slice(0, 3).join(" | "));
+}
+
+/** Half a second of a quiet tone. */
+function wav() {
+  const n = 4000, b = Buffer.alloc(44 + n);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(8000, 24); b.writeUInt32LE(8000, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write("data", 36); b.writeUInt32LE(n, 40);
+  for (let i = 0; i < n; i++) b[44 + i] = 128 + Math.round(20 * Math.sin(i / 3));
+  return b;
+}
+
+const results = await Promise.allSettled([editing(), filesAndShow(), tablet(), newTools()]);
 for (const r of results) if (r.status === "rejected") {
   console.log(`FAIL  ${r.reason?.stack ?? r.reason}`);
   failures.push("stopped early");

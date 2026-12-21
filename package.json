@@ -1,7 +1,7 @@
 {
   "name": "asd-powerpoint",
   "productName": "A.S.D PowerPoint",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A Windows and Android presentation app with PowerPoint (.pptx) support, themes, templates, slide shows with presenter view, PDF export, printing and an AI presentation assistant.",
   "author": "Alastair Duncan",
   "license": "UNLICENSED",
@@ -13,7 +13,7 @@
     "start": "electron .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "npm run build && node test/e2e/smoke.mjs",
+    "test:e2e": "npm run build && node test/e2e/smoke.mjs && node test/e2e/features.mjs",
     "dist": "npm run build && electron-builder --win --publish never",
     "dist:dir": "npm run build && electron-builder --win dir --publish never",
     "test:mobile": "vite build --config vite.mobile.config.mts && node test/e2e/mobile.mjs",

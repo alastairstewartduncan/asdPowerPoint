@@ -114,7 +114,9 @@ class Pkg {
     const ext = path.split(".").pop()!.toLowerCase();
     const mime = MEDIA_MIME[ext] ?? { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", bmp: "image/bmp", svg: "image/svg+xml", webp: "image/webp" }[ext];
     if (!mime) return null;
-    return `data:${mime};base64,${await f.async("base64")}`;
+    const data = await f.async("base64");
+    // Some files name their pictures wrongly; a JPEG always starts like this.
+    return `data:${mime === "image/png" && data.startsWith("/9j/") ? "image/jpeg" : mime};base64,${data}`;
   }
 }
 

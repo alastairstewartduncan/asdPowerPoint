@@ -434,7 +434,7 @@ body.hide-notes .notes-pane { display: none; }
 .rb-split-big { display: flex; flex-direction: column; align-items: center; border-radius: 4px; }
 .rb-split-big:hover { box-shadow: inset 0 0 0 1px var(--border); }
 .rb-split-big .rb-big { padding-bottom: 0; min-height: 40px; }
-.rb-arrow-big { border: 0; background: none; font-size: 12px; padding: 0 6px 2px; display: flex; flex-direction: column; align-items: center; color: var(--text); border-radius: 0 0 4px 4px; }
+.rb-arrow-big { border: 0; background: none; font-size: 12px; padding: 0 6px 2px; display: flex; gap: 2px; white-space: nowrap; align-items: center; color: var(--text); border-radius: 0 0 4px 4px; }
 .rb-arrow-big:hover { background: var(--hover); }
 
 /* ===================== popups and dialogs ===================== */
@@ -544,7 +544,7 @@ body.showing #app { visibility: hidden; }
 .ink-color.on { border-color: #fff; box-shadow: 0 0 0 2px var(--brand); }
 .show-ink { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; z-index: 3; }
 .show-ink path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.show-ink .see-through { opacity: .5; mix-blend-mode: multiply; }
+.show-ink .see-through { opacity: .5; }
 #show-root.tool-on { touch-action: none; }
 #show-root.tool-on .show-stage, #show-root.tool-on .show-stage * { cursor: crosshair !important; }
 #show-root[data-tool="zoom"] .show-stage, #show-root[data-tool="zoom"] .show-stage * { cursor: zoom-in !important; }
@@ -558,7 +558,7 @@ body.audience #app { display: none; }
 
 /* presenter view */
 #show-root.with-presenter { background: #1b1b1b; cursor: default; }
-#show-root.with-presenter > .show-screen, #show-root.with-presenter > .laser { display: none; }
+#show-root.with-presenter > .show-screen, #show-root.with-presenter > .laser, #show-root.with-presenter > .show-toolbar { display: none; }
 .presenter { position: absolute; inset: 0; display: flex; flex-direction: column; color: #eee; font-family: var(--ui-font); }
 .pv-top { height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 18px; background: #111; font-size: 14px; }
 .pv-brand { color: #bbb; }

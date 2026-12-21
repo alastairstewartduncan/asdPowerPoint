@@ -48,9 +48,11 @@ function behind(slide: Slide, el: TextEl | ShapeEl): string | null {
   const stack = [el as El, ...slide.els.slice(0, slide.els.indexOf(el)).reverse().filter((e) => covers(e, el))];
   for (const e of stack) {
     if (e.type === "image" || e.type === "media" || e.type === "chart" || e.type === "table") return null;
-    if (isLine(e) || !e.fill) continue;
-    if ((e.fill.alpha ?? 0) > 0.1 || (e.alpha ?? 0) > 0.1) return null;
-    return e.fill.grad ? gradientMiddle(e.fill.grad, t) : resolveColor(e.fill.color, t);
+    // A shape that says nothing about its fill gets the first accent colour, as when it's drawn.
+    const fill = e.type === "shape" && e.fill === undefined ? { color: "@accent1" as const } : e.fill;
+    if (isLine(e) || !fill) continue;
+    if ((fill.alpha ?? 0) > 0.1 || (e.alpha ?? 0) > 0.1) return null;
+    return fill.grad ? gradientMiddle(fill.grad, t) : resolveColor(fill.color, t);
   }
   const bg = slideBackground(slide, S.pres);
   if (bg.image) return null;
@@ -123,11 +125,12 @@ function checkText(slide: Slide, i: number, host: HTMLElement, out: Issue[]) {
     const room = (e.type === "shape" ? tb.clientHeight : e.h) - parseFloat(tb.style.paddingTop || "0") - parseFloat(tb.style.paddingBottom || "0");
     const over = inner.scrollHeight - room;
     if (over > 6 && !crowded) {
-      const need = Math.ceil(e.h + over * (e.h / Math.max(1, room)));
-      const fits = !e.rot && e.y + need <= S.pres.height;
+      // Some shapes, such as ellipses, only use part of their height for text.
+      const need = Math.ceil(e.h + over * (e.h / Math.max(1, tb.clientHeight)));
+      const fits = !e.rot && need <= S.pres.height;
       out.push({ slide: i, el: e.id, text: "Text runs over the edge of its box.", fix: e.type === "text"
         ? () => { const b = bodyOf(live(slide.id, e.id)); if (b) delete b.noAutofit; }
-        : fits ? () => { const x = live(slide.id, e.id); if (x) x.h = need; } : undefined });
+        : fits ? () => { const x = live(slide.id, e.id); if (x) { x.h = need; x.y = Math.min(x.y, S.pres.height - need); } } : undefined });
     }
   }
 }
