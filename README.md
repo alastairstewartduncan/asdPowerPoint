@@ -1,0 +1,106 @@
+<p align="center"><img src="docs/banner.png" alt="A.S.D PowerPoint" width="760"></p>
+
+# A.S.D PowerPoint
+
+A Windows presentation app with a familiar ribbon layout, Microsoft PowerPoint (.pptx) support, themes, layouts, shapes, tables, charts, transitions, animations, a full slide show with presenter view, printing and a built-in AI assistant. It's the companion to [A.S.D Wordprocessing](https://github.com/alastairstewartduncan/asdwordprocessing) and [A.S.D Excel](https://github.com/alastairstewartduncan/asd-Excel) and shares their look, settings and AI providers.
+
+<p align="center"><img src="docs/screenshot.jpg" alt="Editing a slide" width="760"></p>
+
+## Features
+
+**Slides and editing**
+- Ribbon with Home, Insert, Design, Transitions, Animations, Slide Show, Review, View and AI tabs, plus Shape, Picture, Table and Chart tabs when one is selected. Quick access toolbar, File backstage and a status bar with zoom.
+- Normal view (slide thumbnails, slide and speaker notes), Slide Sorter and Outline view.
+- Ten slide layouts (Title, Title and Content, Section Header, Two Content, Comparison, Title Only, Blank, Content with Caption, Quote, Big Number) with "Click to add" placeholders that pick up the theme.
+- New slide (Ctrl+M), duplicate, delete, hide, reset, change layout, drag to reorder, 16:9 and 4:3 slide sizes.
+- Click a text box to type: bold, italic, underline, strike, superscript/subscript, fonts from your PC, sizes, colours, highlight, bullets and numbering with indent levels, alignment, line spacing, vertical alignment and shrink-on-overflow.
+- Move, resize and rotate anything with the mouse, snap to smart guides, nudge with the arrow keys, align and distribute, bring forward/send back, select several with a marquee, flip, format painter, selection pane.
+- Copy and paste within the app and with other apps (text, pictures).
+- Find and replace across the presentation. Undo and redo for everything (Ctrl+Z / Ctrl+Y).
+
+**Insert** — 37 shapes (rectangles, ovals, arrows, stars, callouts, flowchart shapes, lines and arrows), text boxes, pictures from your PC (crop, rounded corners, border), tables with header row and banded rows, column/bar/line/area/pie/doughnut charts with an editable data sheet, icons, WordArt-style text, symbols, links, slide numbers and the date.
+
+**Design** — 12 themes, each with colour variants, theme colours and fonts throughout, background colours and pictures, and the option to hide a theme's background graphics, and Design Ideas from the AI.
+
+**Transitions and animations** — Fade, Push, Wipe, Cover, Uncover, Split, Reveal, Zoom, Flip and Morph transitions with direction, duration and auto-advance timing. Entrance animations (Appear, Fade, Fly in, Float in, Zoom, Wipe, Split) on click, with the previous or after the previous, with duration, delay and by-paragraph bullets. Preview plays them right on the slide.
+
+**Slide show** (F5)
+- Full-screen show from the beginning or current slide, with the keyboard, mouse or clicker. Type a number and Enter to jump, B/W for black/white screen, L for the laser pointer, G for all slides.
+- Presenter view (Alt+F5) with the current and next slide, speaker notes (zoomable), timer and clock. With a second screen, the audience sees the slides full screen there.
+- Rehearse timings, loop until Esc, hidden slides skipped.
+
+<p align="center"><img src="docs/presenter.jpg" alt="Presenter view" width="760"></p>
+
+**Files**
+- Open: PowerPoint presentations (.pptx, .ppsx, .potx). Drag a file onto the window to open it. Text, formatting, shapes, pictures, tables, charts, backgrounds, theme colours and fonts, notes, hidden slides, transitions and entrance animations are read in.
+- Save and export: PowerPoint (.pptx), PDF, a stand-alone web page (.html) and slides as PNG or JPEG pictures. Presentations made here open in Microsoft PowerPoint, Google Slides and LibreOffice, and come back exactly as they were.
+- Print slides, notes pages or handouts (3 or 6 to a page) with a live preview.
+
+**AI assistant** (Ctrl+Shift+A)
+- Create a whole presentation from a prompt, add slides about a topic, improve or shorten the current slide, write speaker notes for one or every slide, proofread, summarise, translate and get design ideas. Results go straight into the presentation with one click.
+- The same choice of AI services as the other A.S.D apps: Claude, OpenAI, Google Gemini and Gemma, OpenRouter (many free models), Groq, Mistral, DeepSeek, xAI, any OpenAI-compatible service, or fully offline with [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai). Keys are stored encrypted with Windows data protection.
+
+**Templates** — pitch deck, project update, training session, lesson and quarterly report, plus a blank deck in every theme.
+
+**Safety and speed** — AutoSave (for presentations saved as .pptx), crash recovery and version history (a snapshot on every save, last 50 kept), command palette (Ctrl+Shift+P), dark mode, automatic updates.
+
+## Install
+
+Download the latest installer (`ASD-PowerPoint-Setup-x.y.z.exe`) or the portable `.exe` from the **Actions** tab (latest "Build Windows app" run ▸ Artifacts) or from **Releases**.
+
+The installer isn't code-signed yet, so Windows SmartScreen may warn you the first time. Choose **More info ▸ Run anyway**.
+
+## Set up the AI assistant
+
+Open **AI ▸ AI Settings** (or click the provider name at the top of the AI pane) and pick a provider.
+
+| Free options | How |
+|---|---|
+| Google Gemini and Gemma | Free key from [Google AI Studio](https://aistudio.google.com/apikey), no card needed. |
+| OpenRouter | Free account and key from [openrouter.ai](https://openrouter.ai/keys). Tick **Free models only** and press **Load models**. |
+| Groq, Mistral | Free tiers; get a key from their consoles. |
+| Ollama | Install [Ollama](https://ollama.com), then choose a model under **Download a free model**. Runs offline. |
+| LM Studio | Load a model and start the local server, then press **Load models**. Runs offline. |
+
+Paid: Claude ([console.anthropic.com](https://console.anthropic.com)), OpenAI ([platform.openai.com](https://platform.openai.com/api-keys)), DeepSeek, xAI. Press **Load models** to see every model your key can use, or type any model name.
+
+The AI sees the text of your slides and notes only when you ask it something.
+
+## Updates
+
+The installed app checks GitHub releases when it starts and every few hours, downloads new versions in the background and offers **Restart to update**. You can also use **View ▸ Check for Updates**. The portable app tells you when a new version is out and links to the download.
+
+## Develop
+
+Requires Node.js 22+.
+
+```bash
+npm install
+npm run dev          # build and launch the app
+npm test             # unit tests (pptx round trips and reading other apps' files)
+npm run test:e2e     # launches the app and exercises the UI (Linux needs xvfb-run)
+npm run dist         # build the Windows installer into release/ (run on Windows)
+```
+
+To publish a new version, bump `version` in `package.json`, then create a release on GitHub (Releases ▸ Draft a new release, with a new tag such as `v0.2.0`). The workflow builds the installer and portable app and attaches them to the release.
+
+Project layout:
+
+| Path | What's there |
+| --- | --- |
+| `src/main` | Electron main process: windows (including the audience screen), file dialogs, printing/PDF, picture export, settings, AI calls, updates |
+| `src/preload` | The safe bridge between the page and the main process |
+| `src/renderer` | Presentation model, themes, layouts, shapes, slide rendering, undo/redo operations and commands |
+| `src/renderer/editor` | The slide canvas (selection, move, resize, rotate, guides) and text editing |
+| `src/renderer/io` | PowerPoint (.pptx) reading and writing, and the web page export |
+| `src/renderer/features` | Slide show and presenter view, templates, updates |
+| `src/renderer/ui`, `panels` | Ribbon, backstage, slide thumbnails, sorter, outline, notes, AI pane |
+| `test` | Unit tests and the end-to-end smoke test |
+
+## Known limitations
+
+- Old `.ppt` files (PowerPoint 97–2003) need saving as `.pptx` in PowerPoint first.
+- Video, audio, SmartArt, WordArt effects, 3D models and motion paths aren't supported yet. Exit and emphasis animations are not read in. Presentations that contain them still open, but those parts are dropped when saved.
+- Charts made in PowerPoint are read in with their data; their detailed formatting is replaced by the theme's chart style.
+
+PowerPoint is a trademark of Microsoft Corporation. This project is not affiliated with Microsoft.

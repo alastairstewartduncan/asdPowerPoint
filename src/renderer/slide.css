@@ -1,0 +1,31 @@
+/* How slides look. Shared by the editor, thumbnails, slide shows, printing and exported pages. */
+.slide { position: relative; overflow: hidden; flex: none; color: #000; user-select: none; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+.slide .deco { position: absolute; left: 0; top: 0; pointer-events: none; }
+.slide .el { position: absolute; transform-origin: 50% 50%; }
+.slide .tframe { position: absolute; inset: 0; display: flex; flex-direction: column; box-sizing: border-box; }
+.slide .tb { flex: 1; display: flex; flex-direction: column; min-height: 0; box-sizing: border-box; overflow: visible; }
+.slide .tb-inner { outline: none; overflow-wrap: break-word; white-space: pre-wrap; cursor: inherit; }
+.slide .para { position: relative; min-height: 1em; margin: 0; }
+.slide .para[data-bullet]::before { position: absolute; margin-left: -27px; width: 24px; text-align: left; font-style: normal; font-weight: normal; text-decoration: none; }
+.slide .para[data-bullet="bullet"]::before { content: attr(data-char); }
+.slide .para[data-bullet="number"]::before { content: attr(data-num); }
+.slide .tb-inner.prompt { opacity: .55; }
+.slide .ph-pic { align-items: center; justify-content: center; }
+.slide .ph-prompt { display: flex; flex-direction: column; align-items: center; gap: 8px; font: 18px "Segoe UI", sans-serif; color: #888; }
+.slide .shp { position: absolute; left: 0; top: 0; overflow: visible; }
+.slide .shp .hit { pointer-events: stroke; }
+.slide .shape-text { position: absolute; display: flex; flex-direction: column; }
+.slide .shape-text .tb { height: 100%; }
+.slide .img-wrap { position: absolute; inset: 0; overflow: hidden; }
+.slide .img-wrap img { position: absolute; max-width: none; display: block; }
+.slide .tbl { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.slide .tbl td { border: 1px solid #fff; padding: .35em .6em; vertical-align: middle; line-height: 1.2; white-space: pre-wrap; overflow-wrap: break-word; }
+.slide .tbl td:empty::before { content: "\200b"; }
+.slide .chart-svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.slide a.link { text-decoration: underline; cursor: pointer; }
+.slide .footer-box { display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+.slide .footer-box[style*="text-align:center"], .slide .footer-box[style*="text-align: center"] { justify-content: center; }
+.slide .footer-box[style*="text-align:right"], .slide .footer-box[style*="text-align: right"] { justify-content: flex-end; }
+.slide .ph-insert { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; gap: 14px; }
+.slide .ph-insert-btn { width: 56px; height: 56px; border-radius: 8px; border: 1px solid rgba(128,128,128,.35); background: rgba(255,255,255,.7); color: #777; display: grid; place-items: center; cursor: pointer; }
+.slide .ph-insert-btn:hover { color: #c43e1c; border-color: #c43e1c; background: #fff; }
