@@ -4,14 +4,15 @@ import { S, curSlide } from "../state";
 import { renderEl, renderSlide } from "../render";
 import * as ops from "../ops";
 import * as text from "./text";
-import { h } from "../ui/dom";
+import { h, onPhone } from "../ui/dom";
 
 let scroller: HTMLElement;
 let stage: HTMLElement;
 let frame: HTMLElement;
 let slideEl: HTMLElement | null = null;
 let layer: HTMLElement;
-const MARGIN = 36;
+/** Grey space around the slide; a phone has none to spare at the sides. */
+const margins = () => (onPhone() ? { x: 10, y: 30 } : { x: 36, y: 36 });
 
 export const canvasHooks = {
   contextMenu: (_e: MouseEvent, _el: El | null) => {},
@@ -34,7 +35,12 @@ export function createCanvas(host: HTMLElement) {
   frame.addEventListener("pointerdown", onPointerDown);
   frame.addEventListener("dblclick", onDblClick);
   frame.addEventListener("contextmenu", onContextMenu);
+  initTouch();
   scroller.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch") {
+      if (!frame.contains(e.target as Node)) startPan(e);
+      return;
+    }
     // Clicking the grey area around the slide clears the selection.
     if (e.target === scroller || e.target === stage) {
       if (S.editing) text.commitEdit();
@@ -61,9 +67,20 @@ export function focusCanvas() {
 }
 
 function fitZoom(): number {
-  const w = scroller.clientWidth - MARGIN * 2, hgt = scroller.clientHeight - MARGIN * 2;
+  const m = margins();
+  const w = scroller.clientWidth - m.x * 2, hgt = scroller.clientHeight - m.y * 2;
   if (w <= 0 || hgt <= 0) return 0.5;
   return Math.max(0.05, Math.min(w / S.pres.width, hgt / S.pres.height));
+}
+
+function sizeStage(z: number) {
+  S.zoomNow = z;
+  const m = margins();
+  const fw = Math.round(S.pres.width * z), fh = Math.round(S.pres.height * z);
+  frame.style.width = `${fw}px`;
+  frame.style.height = `${fh}px`;
+  stage.style.width = `${Math.max(fw + m.x * 2, scroller.clientWidth)}px`;
+  stage.style.height = `${Math.max(fh + m.y * 2, scroller.clientHeight)}px`;
 }
 
 /** Redraws the slide (unless text is being edited) and the selection. */
@@ -71,12 +88,7 @@ export function renderCanvas() {
   if (!scroller) return;
   const slide = curSlide();
   const z = S.zoom ?? fitZoom();
-  S.zoomNow = z;
-  const fw = Math.round(S.pres.width * z), fh = Math.round(S.pres.height * z);
-  frame.style.width = `${fw}px`;
-  frame.style.height = `${fh}px`;
-  stage.style.width = `${Math.max(fw + MARGIN * 2, scroller.clientWidth)}px`;
-  stage.style.height = `${Math.max(fh + MARGIN * 2, scroller.clientHeight)}px`;
+  sizeStage(z);
   frame.classList.toggle("inserting", !!S.insert);
   frame.classList.toggle("show-grid", S.showGrid);
   if (!slide) return;
@@ -149,7 +161,7 @@ export function drawSelection(override?: Map<string, El>) {
       continue;
     }
     const box = h("div", {
-      class: `sel-box${S.editing === el.id ? " editing" : ""}${el.ph ? " is-ph" : ""}`,
+      class: `sel-box${S.editing === el.id ? " editing" : ""}${el.ph ? " is-ph" : ""}${el.w * z < 90 ? " narrow" : ""}${el.h * z < 90 ? " short" : ""}`,
       style: `left:${el.x * z}px;top:${el.y * z}px;width:${el.w * z}px;height:${el.h * z}px;${el.rot ? `transform:rotate(${el.rot}deg)` : ""}`,
     });
     if (els.length === 1) {
@@ -174,7 +186,7 @@ function showGuides(xs: number[], ys: number[]) {
 // ---------- pointer interaction ----------
 
 interface Drag {
-  kind: "move" | "resize" | "rotate" | "end" | "marquee" | "draw";
+  kind: "move" | "resize" | "rotate" | "end" | "marquee" | "draw" | "pan";
   start: { x: number; y: number };
   moved: boolean;
   orig: Map<string, El>;
@@ -186,6 +198,7 @@ interface Drag {
   copy?: boolean;
   marquee?: HTMLElement;
   cell?: HTMLElement | null;
+  scroll?: { left: number; top: number };
 }
 
 let drag: Drag | null = null;
@@ -204,7 +217,7 @@ function onPointerDown(e: PointerEvent) {
   const t = e.target as HTMLElement;
   // Clicks inside the text being edited place the caret.
   if (S.editing && t.closest('[contenteditable="true"]')) return;
-  if (t.closest(".ph-insert-btn")) {
+  if (!S.insert && t.closest(".ph-insert-btn")) {
     e.preventDefault();
     const id = t.closest<HTMLElement>(".el")?.dataset.id;
     const ph = id ? elById(id) : undefined;
@@ -236,6 +249,8 @@ function onPointerDown(e: PointerEvent) {
   }
   const elNode = t.closest<HTMLElement>(".slide .el[data-id]");
   const id = elNode?.dataset.id;
+  // A finger moves only what's already selected. Anywhere else it scrolls, or taps to select.
+  if (e.pointerType === "touch" && !(id && S.sel.includes(id))) return startPan(e, id);
   if (S.editing && S.editing !== id) text.commitEdit();
   if (id) {
     e.preventDefault();
@@ -262,7 +277,7 @@ function frameListeners() {
   document.addEventListener("pointermove", (e) => {
     if (!drag) return;
     const p = toSlide(e);
-    if (!drag.moved && Math.hypot(p.x - drag.start.x, p.y - drag.start.y) * S.zoomNow < 3) return;
+    if (!drag.moved && Math.hypot(p.x - drag.start.x, p.y - drag.start.y) * S.zoomNow < (e.pointerType === "touch" ? 8 : 3)) return;
     drag.moved = true;
     switch (drag.kind) {
       case "move": return doMove(p, e);
@@ -271,6 +286,7 @@ function frameListeners() {
       case "end": return doEnd(p, e);
       case "marquee": return doMarquee(p);
       case "draw": return doDraw(p, e);
+      case "pan": return doPan(e);
     }
   });
   document.addEventListener("pointerup", (e) => {
@@ -280,6 +296,7 @@ function frameListeners() {
     layer.querySelectorAll(".guide, .marquee, .draw-ghost").forEach((g) => g.remove());
     const p = toSlide(e);
     if (d.kind === "draw") return finishDraw(d, p, e);
+    if (d.kind === "pan") return finishPan(d, e);
     if (!d.moved) {
       if (d.kind === "move" && d.wasSelected && d.clickTarget && !e.shiftKey && !e.ctrlKey) {
         const el = elById(d.clickTarget);
@@ -291,6 +308,92 @@ function frameListeners() {
     if (d.kind === "marquee") return;
     commitDrag(d, p, e);
   });
+  document.addEventListener("pointercancel", cancelDrag);
+}
+
+/** Drops whatever is being dragged and puts it back where it was. */
+function cancelDrag() {
+  if (!drag) return;
+  drag = null;
+  pending = new Map();
+  layer.querySelectorAll(".guide, .marquee, .draw-ghost").forEach((g) => g.remove());
+  S.refresh();
+}
+
+// ---------- touch: pan, swipe between slides, pinch to zoom ----------
+
+function startPan(e: PointerEvent, id?: string) {
+  e.preventDefault();
+  drag = { kind: "pan", start: toSlide(e), moved: false, orig: new Map(), clickTarget: id, client: { x: e.clientX, y: e.clientY }, scroll: { left: scroller.scrollLeft, top: scroller.scrollTop } };
+  frame.setPointerCapture(e.pointerId);
+}
+
+function doPan(e: PointerEvent) {
+  const d = drag!;
+  scroller.scrollLeft = d.scroll!.left - (e.clientX - d.client!.x);
+  scroller.scrollTop = d.scroll!.top - (e.clientY - d.client!.y);
+}
+
+function finishPan(d: Drag, e: PointerEvent) {
+  if (d.moved) {
+    // With the whole slide in view there's nothing to scroll, so a sideways swipe changes slide.
+    const dx = e.clientX - d.client!.x, dy = e.clientY - d.client!.y;
+    if (S.zoom === null && !S.editing && Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) ops.goToSlide(Math.max(0, Math.min(S.pres.slides.length - 1, S.cur + (dx < 0 ? 1 : -1))));
+    return;
+  }
+  if (S.editing) text.commitEdit();
+  scroller.focus({ preventScroll: true });
+  const el = d.clickTarget ? elById(d.clickTarget) : undefined;
+  S.sel = el ? [el.id] : [];
+  S.refresh();
+  // An empty "Tap to add title" box is there to be typed in.
+  if (el?.ph && el.type === "text" && !el.text.paras.some((p) => p.runs.some((r) => r.text))) text.startEdit(el.id);
+}
+
+function initTouch() {
+  const down = new Map<number, { x: number; y: number }>();
+  let pinch: { dist: number; zoom: number; at: { x: number; y: number } } | null = null;
+  const middle = () => {
+    const [a, b] = [...down.values()];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, dist: Math.hypot(a.x - b.x, a.y - b.y) };
+  };
+  scroller.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch") return;
+    if (e.isPrimary) down.clear();
+    down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (down.size < 2) return;
+    // A second finger turns whatever the first one started into a pinch.
+    e.preventDefault();
+    e.stopPropagation();
+    cancelDrag();
+    if (down.size === 2) {
+      const m = middle();
+      pinch = { dist: Math.max(1, m.dist), zoom: S.zoomNow, at: toSlide({ clientX: m.x, clientY: m.y }) };
+    }
+  }, true);
+  document.addEventListener("pointermove", (e) => {
+    if (!down.has(e.pointerId)) return;
+    down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!pinch || down.size !== 2) return;
+    const m = middle();
+    const z = Math.max(fitZoom() * 0.8, Math.min(4, pinch.zoom * (m.dist / pinch.dist)));
+    S.zoom = z;
+    sizeStage(z);
+    if (slideEl) slideEl.style.transform = `scale(${z})`;
+    drawSelection();
+    // Keep the same part of the slide between the fingers.
+    const r = frame.getBoundingClientRect();
+    scroller.scrollLeft += r.left + pinch.at.x * z - m.x;
+    scroller.scrollTop += r.top + pinch.at.y * z - m.y;
+  });
+  const up = (e: PointerEvent) => {
+    if (!down.delete(e.pointerId) || !pinch || down.size > 1) return;
+    pinch = null;
+    if (S.zoom !== null && S.zoom <= fitZoom() * 1.05) S.zoom = null;
+    S.refresh();
+  };
+  document.addEventListener("pointerup", up);
+  document.addEventListener("pointercancel", up);
 }
 
 let pending = new Map<string, El>();
@@ -587,6 +690,9 @@ function onContextMenu(e: MouseEvent) {
   const t = e.target as HTMLElement;
   if (S.editing && t.closest('[contenteditable="true"]')) return;
   e.preventDefault();
+  // Press and hold: the finger is still down, and lifting it shouldn't count as a tap.
+  if (drag?.moved) return;
+  drag = null;
   const id = t.closest<HTMLElement>(".slide .el[data-id]")?.dataset.id;
   if (id && !S.sel.includes(id)) {
     S.sel = [id];

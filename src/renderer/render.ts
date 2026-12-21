@@ -6,6 +6,7 @@ import {
   type TableEl, type TextBody, type TextEl,
 } from "./model";
 import { PROMPTS, baseTextStyle, phStyle } from "./layouts";
+import { onPhone } from "./ui/dom";
 import { shapePath, textArea } from "./shapes";
 import { chartSvg } from "./chartsvg";
 
@@ -163,7 +164,7 @@ function renderTextEl(el: TextEl, slide: Slide, pres: Presentation, opts: Render
     frame.classList.add("ph-pic");
     if (opts.mode === "edit") {
       const p = div("ph-prompt ph-pic-prompt");
-      p.append(promptIcon("picture"), document.createTextNode(PROMPTS.pic));
+      p.append(promptIcon("picture"), document.createTextNode(tapOrClick(PROMPTS.pic)));
       frame.append(p);
     }
     return box;
@@ -189,11 +190,13 @@ function renderTextEl(el: TextEl, slide: Slide, pres: Presentation, opts: Render
   return box;
 }
 
+const tapOrClick = (prompt: string) => (onPhone() ? prompt.replace(/^Click/, "Tap") : prompt);
+
 function promptFor(el: El, slide: Slide): string {
-  if (slide.layout === "quote" && el.ph === "body") return "Click to add a quotation";
+  if (slide.layout === "quote" && el.ph === "body") return tapOrClick("Click to add a quotation");
   if (slide.layout === "quote" && el.ph === "caption") return "— Name";
   if (slide.layout === "bigNumber" && el.ph === "title") return "100%";
-  return PROMPTS[el.ph!];
+  return tapOrClick(PROMPTS[el.ph!]);
 }
 
 function promptIcon(kind: "table" | "chart" | "picture"): SVGSVGElement {

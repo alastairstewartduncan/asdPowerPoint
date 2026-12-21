@@ -9,7 +9,7 @@ import { presentationHtml, slidePage } from "./io/html";
 import { renderSlide } from "./render";
 import { S, docKey } from "./state";
 import * as ops from "./ops";
-import { alertBox, h, openDialog, toast } from "./ui/dom";
+import { alertBox, h, onPhone, openDialog, toast } from "./ui/dom";
 import * as text from "./editor/text";
 
 // ---------- dirty state ----------
@@ -292,6 +292,10 @@ export async function printPresentation(opts: PrintOptions = {}, settings: Print
     return true;
   }
   if (/cancel/i.test(res.reason)) return false;
+  if (onPhone()) {
+    alertBox("Printing didn't work", res.reason);
+    return false;
+  }
   const d = openDialog("Printing didn't work", h("p", {}, `Windows reported: ${res.reason}. You can open the slides as a PDF instead and print them from there.`),
     [{ label: "Close", value: "close" }, { label: "Open as PDF to print", value: "pdf", primary: true }], { width: 460 });
   if ((await d.result) === "pdf") await printViaPdf(settings);
@@ -332,11 +336,17 @@ export function scheduleBackgroundSaves() {
   if (S.settings.autosave && S.file.path && S.file.format === "pptx") {
     autosaveTimer = window.setTimeout(async () => {
       if (!S.dirty || !S.file.path || S.editing) return;
-      const { data, encoding } = await serialise("pptx");
-      await window.api.saveFile({ path: S.file.path, format: "pptx", data, encoding });
+      const el = document.getElementById("autosave-state");
+      try {
+        const { data, encoding } = await serialise("pptx");
+        await window.api.saveFile({ path: S.file.path, format: "pptx", data, encoding });
+      } catch {
+        // For example a read-only file. The changes stay unsaved, and Save says what's wrong.
+        if (el) el.textContent = "AutoSave couldn't save";
+        return;
+      }
       markDirty(false);
       window.api.writeRecovery(null);
-      const el = document.getElementById("autosave-state");
       if (el) el.textContent = "Saved";
     }, 30000);
   }

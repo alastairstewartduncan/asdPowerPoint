@@ -8,7 +8,7 @@ import * as dlg from "./dialogs";
 import * as clip from "./clipboard";
 import * as ai from "./panels/ai";
 import * as text from "./editor/text";
-import { toast } from "./ui/dom";
+import { onPhone, toast } from "./ui/dom";
 
 export interface Command {
   id: string;
@@ -66,10 +66,10 @@ function formatPainter() {
   if (!el) return toast("Select something whose formatting you want to copy.");
   const st = textStyle();
   painter = { run: { b: st.b, i: st.i, u: st.u, s: st.s, color: st.color, size: st.size, font: st.font }, el: JSON.parse(JSON.stringify({ ...el, src: undefined })) };
-  toast("Format Painter: click the object to format.");
-  const once = (ev: MouseEvent) => {
+  toast(`Format Painter: ${onPhone() ? "tap" : "click"} the object to format.`);
+  const once = (ev: PointerEvent) => {
     if (!(ev.target as HTMLElement).closest(".slide-frame")) return;
-    window.removeEventListener("mouseup", once, true);
+    window.removeEventListener("pointerup", once, true);
     setTimeout(() => {
       if (!painter) return;
       const p = painter;
@@ -86,7 +86,7 @@ function formatPainter() {
       if (Object.keys(run).length) ops.applyRun("Format Painter", { b: false, i: false, u: false, s: false, ...run });
     }, 0);
   };
-  setTimeout(() => window.addEventListener("mouseup", once, true), 0);
+  setTimeout(() => window.addEventListener("pointerup", once, true), 0);
   S.refresh();
 }
 
